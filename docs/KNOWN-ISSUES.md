@@ -18,9 +18,16 @@ real Underlords match. These points can fail first:
 ## Advice and percentages are estimates
 
 - Scores of the cards and of the board are rules of thumb. Nobody has measured that they win more often.
-- The model is a logistic regression on heroes, stars and alliances. It ignores places and items, so moving a hero does not
-  change the percentage. After four matches it has seen little; a change of a few percent then means nothing.
+- The model is a logistic regression on heroes, stars, price, alliances, level and item tiers. It ignores places and what an
+  item does, so moving a hero does not change the percentage. Below 20 matches the percentage is marked as rough and gives
+  no points. The limit of 20 is a judgment, backed by simulated matches only.
 - The training is small. A faster card does not make the advice better; more recorded matches do.
+
+## A new match that looks like the old one
+
+gloam sees a new match when an opponent changes, the score or the level goes back, or an older message shows 0-0. One case is
+left: a match is left before the first result, the next one gives the player the same place, and its messages count on from the
+old ones at the same level. Then the tips of the old match stay until the first message about another player.
 
 ## A restart in the middle of a match splits its recording
 

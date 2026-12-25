@@ -112,6 +112,10 @@ pub struct Unit {
     pub position: Position,
     /// Stars.
     pub rank: u32,
+    /// The game allows selling it. Missing means no.
+    pub can_be_sold: bool,
+    /// Gold for selling it.
+    pub gold_value: i32,
 }
 
 impl Unit {

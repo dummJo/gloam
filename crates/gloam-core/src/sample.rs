@@ -17,6 +17,8 @@ fn player(slot: u32, sequence: u64, places: &[Place]) -> Player {
             unit_id: *unit_id,
             position: Position { x: *x, y: *y },
             rank: *rank,
+            can_be_sold: true,
+            gold_value: 1,
         })
         .collect();
     Player {

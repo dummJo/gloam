@@ -1,7 +1,8 @@
 // Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
 //! Training: logistic regression whose matrix products run on the GPU.
 //!
-//! A new model is only handed out if it predicts matches it has never seen better than "the more expensive board wins".
+//! A new model is only handed out if it predicts matches it has never seen clearly better than "the more expensive board
+//! wins". One lucky fight is not enough.
 
 use gloam_core::catalog::Catalog;
 use gloam_core::predict::{Model, features};
@@ -19,7 +20,13 @@ const STEPS: usize = 300;
 const RATE: f32 = 0.5;
 const MOMENTUM: f32 = 0.9;
 /// Pull towards zero, so that heroes seen once do not get large weights.
-const DECAY: f32 = 0.01;
+/// It is divided by the number of fights, so it fades when there is more to learn from.
+const DECAY: f32 = 5.0;
+/// Parts the matches are split into; each one is checked with a model that learned from the others.
+const PARTS: usize = 4;
+/// Lead over the simple rule in standard errors, below which it may be luck: roughly one time in twenty per training.
+/// The error is counted per match, because the same boards meet again and again within one.
+const LEAD: f32 = 1.65;
 
 /// Result of a training run.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +36,7 @@ pub enum Outcome {
         /// Matches recorded.
         matches: usize,
     },
-    /// The trained model was no better than the simple rule and is not used.
+    /// The trained model was not clearly better than the simple rule and is not used.
     NoBetter {
         /// Share of right answers on unseen matches.
         right: f32,
@@ -40,46 +47,80 @@ pub enum Outcome {
     Better(Model),
 }
 
-/// Train on recorded matches, oldest first. The newest quarter checks the result.
+/// Train on finished matches, oldest first.
 ///
 /// # Errors
 ///
 /// Returns [`Error::Gpu`] when the GPU fails.
 pub fn train(gpu: &Gpu, catalog: &Catalog, matches: &[Vec<Fight>]) -> Result<Outcome, Error> {
-    let matches: Vec<_> = matches.iter().filter(|m| !m.is_empty()).collect();
+    let matches: Vec<_> = matches
+        .iter()
+        .map(|m| once(m))
+        .filter(|m| !m.is_empty())
+        .collect();
     if matches.len() < NEEDED {
         return Ok(Outcome::TooFew {
             matches: matches.len(),
         });
     }
-    let (learn, check) = matches.split_at(matches.len() - matches.len() / 4);
-    let flat = |part: &[&Vec<Fight>]| -> Vec<Fight> {
-        part.iter().flat_map(|m| m.iter().cloned()).collect()
-    };
-    let (learn, check) = (flat(learn), flat(check));
     let mut model = Model {
         build: catalog.build.clone(),
-        weights: fit(gpu, catalog, &learn)?,
+        weights: Vec::new(),
         matches: matches.len(),
-        fights: learn.len() + check.len(),
+        fights: matches.iter().map(Vec::len).sum(),
         right: 0.0,
         simple: 0.0,
     };
-    model.right = share(&check, |f| {
-        let chance = model.chance(catalog, &f.ours, &f.theirs);
-        score(chance - 0.5, f.won)
-    });
-    model.simple = share(&check, |f| {
-        score(worth(catalog, &f.ours) - worth(catalog, &f.theirs), f.won)
-    });
-    if model.right <= model.simple {
+    let mut leads = Vec::with_capacity(matches.len());
+    for part in 0..PARTS {
+        let learn: Vec<_> = matches
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| i % PARTS != part)
+            .flat_map(|(_, m)| m.iter().copied())
+            .collect();
+        model.weights = fit(gpu, catalog, &learn)?;
+        for held in matches.iter().skip(part).step_by(PARTS) {
+            let (mut right, mut simple) = (0.0, 0.0);
+            for f in held {
+                let chance = model.chance(catalog, &f.ours, &f.theirs);
+                let price = worth(catalog, &f.ours) - worth(catalog, &f.theirs);
+                right += score(chance - 0.5, f.won);
+                simple += score(price, f.won);
+            }
+            model.right += right;
+            model.simple += simple;
+            leads.push(right - simple);
+        }
+    }
+    model.right = share(model.right, model.fights);
+    model.simple = share(model.simple, model.fights);
+    let lead: f32 = leads.iter().sum();
+    let error = leads.iter().map(|d| d * d).sum::<f32>().sqrt();
+    if lead <= LEAD * error {
         return Ok(Outcome::NoBetter {
             right: model.right,
             simple: model.simple,
         });
     }
-    model.weights = fit(gpu, catalog, &flat(&matches))?;
+    let all: Vec<_> = matches.iter().flatten().copied().collect();
+    model.weights = fit(gpu, catalog, &all)?;
     Ok(Outcome::Better(model))
+}
+
+/// The fights of a match without second reports: the game tells every fight from both sides.
+fn once(fights: &[Fight]) -> Vec<&Fight> {
+    let mut kept: Vec<(&Fight, bool)> = Vec::with_capacity(fights.len());
+    for fight in fights {
+        let twin = kept.iter_mut().find(|(k, paired)| {
+            !paired && k.won != fight.won && k.ours == fight.theirs && k.theirs == fight.ours
+        });
+        match twin {
+            Some((_, paired)) => *paired = true,
+            None => kept.push((fight, false)),
+        }
+    }
+    kept.into_iter().map(|(fight, _)| fight).collect()
 }
 
 /// One for a right answer, a half for "cannot tell".
@@ -92,8 +133,8 @@ fn score(lead: f32, won: bool) -> f32 {
 }
 
 #[allow(clippy::cast_precision_loss, reason = "far below 2^24 fights")]
-fn share(fights: &[Fight], right: impl Fn(&Fight) -> f32) -> f32 {
-    fights.iter().map(right).sum::<f32>() / fights.len().max(1) as f32
+fn share(right: f32, of: usize) -> f32 {
+    right / of.max(1) as f32
 }
 
 #[allow(
@@ -110,7 +151,7 @@ fn worth(catalog: &Catalog, side: &Lineup) -> f32 {
 }
 
 #[allow(clippy::cast_precision_loss, reason = "far below 2^24 fights")]
-fn fit(gpu: &Gpu, catalog: &Catalog, fights: &[Fight]) -> Result<Vec<f32>, Error> {
+fn fit(gpu: &Gpu, catalog: &Catalog, fights: &[&Fight]) -> Result<Vec<f32>, Error> {
     let rows: Vec<_> = fights
         .iter()
         .map(|f| features(catalog, &f.ours, &f.theirs))
@@ -131,7 +172,7 @@ fn fit(gpu: &Gpu, catalog: &Catalog, fights: &[Fight]) -> Result<Vec<f32>, Error
             .collect();
         let slope = gpu.product(&by_column, &errors, n)?;
         for ((w, v), g) in weights.iter_mut().zip(&mut speed).zip(slope) {
-            *v = MOMENTUM * *v - RATE * (g / n as f32 + DECAY * *w);
+            *v = MOMENTUM * *v - RATE * ((g + DECAY * *w) / n as f32);
             *w += *v;
         }
     }
@@ -211,14 +252,39 @@ mod tests {
     fn a_model_that_is_no_better_than_the_price_is_not_used() {
         let Some(gpu) = gpu::any() else { return };
         let c = Catalog::shipped().unwrap();
-        let data = matches(&c, |a, b, _| worth(&c, a) > worth(&c, b));
-        assert!(matches!(
-            train(&gpu, &c, &data).unwrap(),
-            Outcome::NoBetter { .. }
-        ));
+        // The price decides, with some luck: whatever else the model finds is chance.
+        for luck in [1, 3, 4] {
+            let data = matches(&c, |a, b, dice| {
+                (worth(&c, a) > worth(&c, b)) != (dice.roll(luck + 9) < luck - 1)
+            });
+            let outcome = train(&gpu, &c, &data).unwrap();
+            assert!(matches!(outcome, Outcome::NoBetter { .. }), "{outcome:?}");
+        }
+        let data = matches(&c, |_, _, dice| dice.roll(2) == 0);
         assert_eq!(
             train(&gpu, &c, &data[..3]).unwrap(),
             Outcome::TooFew { matches: 3 }
         );
+    }
+    #[test]
+    fn a_fight_told_from_both_sides_counts_once() {
+        let side = |level| Lineup {
+            level,
+            ..Lineup::default()
+        };
+        let fight = |a, b, won| Fight {
+            ours: side(a),
+            theirs: side(b),
+            won,
+        };
+        // The same two boards met twice, and one fight was only seen from one side.
+        let all = [
+            fight(1, 2, true),
+            fight(2, 1, false),
+            fight(2, 1, false),
+            fight(1, 2, true),
+            fight(3, 4, true),
+        ];
+        assert_eq!(once(&all), [&all[0], &all[2], &all[4]]);
     }
 }

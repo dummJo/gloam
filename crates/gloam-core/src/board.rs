@@ -314,6 +314,7 @@ mod tests {
             unit_id: id,
             position: Position { x, y },
             rank: 1,
+            ..Unit::default()
         }
     }
 

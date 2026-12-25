@@ -47,19 +47,20 @@ Steam and the game running together.
 | Always on top | On or off. gloam remembers it, and also the size (A-, A+), theme and strategy. |
 | Strategy | Balanced, Economy, Tempo or Upgrades. Changes the order of the tips. |
 | Shop | Click a hero: win chance before and after buying it, best cell, and alliances. |
-| Tips | Best one first. A tick is a reason for it, a cross is a reason against it. |
+| Tips | Best one first. A tick is a reason for it, a cross is a reason against it, a dash is only for info. |
 | Move your heroes | The 8x4 board, A to H and 1 (back) to 4 (front). Lines show the moves. |
 | Opponents | Heroes, alliances, items and wishes of every bot. The next opponent comes first. |
 
-**Win chance** shows up after 4 saved matches, and only if the model beats the simple rule "the more expensive board wins"
-on matches it did not learn from. It looks at heroes, stars and alliances, not at places or items.
+**Win chance** shows up after 4 saved matches, and only if the model clearly beats the simple rule "the more expensive board
+wins" on matches it did not learn from. With less than 20 matches it is marked as rough (~) and does not change the order of the
+tips. It looks at heroes, stars, price, alliances, level and the tier of carried items, not at places or at what an item does.
 
 ## How it works
 
 Underlords can send its match state to a program on the same PC. This is an official feature called Game State Integration.
 gloam only listens to it, on `127.0.0.1`. It does not click, read game memory or change game code.
 
-Training runs in the background after every round, on the GPU of the PC that runs gloam: a separate card if there is one,
+Training runs in the background after every match, on the GPU of the PC that runs gloam: a separate card if there is one,
 else the built-in one. Matches are saved in `%LOCALAPPDATA%\gloam`. They stay on your PC and hold no names or account numbers.
 
 ## Account risk

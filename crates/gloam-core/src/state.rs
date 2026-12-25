@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::feed::{Payload, Player, Private, Unit};
+use crate::feed::{Block, Payload, Player, Private, Unit};
 
 /// Players in a match.
 pub const PLAYERS: usize = 8;
@@ -80,6 +80,7 @@ pub struct Fight {
 
 #[derive(Debug, Clone)]
 struct Pending {
+    other: u32,
     ours: Lineup,
     theirs: Lineup,
     score: (u32, u32),
@@ -122,10 +123,20 @@ impl Player {
         (self.is_human_player, self.bot_persona_name.as_deref())
     }
 
+    /// Whether this update belongs to another match than `old`.
+    ///
+    /// A message can arrive late, and then shows an older score. Only a score of 0-0 tells that apart from a new match
+    /// whose numbers start again; in the first round of a match that is too careful, which is the safe side.
     fn starts_new_match(&self, old: &Self) -> bool {
+        let rounds = self.wins + self.losses;
         self.identity() != old.identity()
-            || self.wins + self.losses < old.wins + old.losses
-            || (self.final_place == 0 && old.final_place != 0)
+            || if self.sequence_number < old.sequence_number {
+                rounds == 0
+            } else {
+                rounds < old.wins + old.losses
+                    || self.level < old.level
+                    || (self.final_place == 0 && old.final_place != 0)
+            }
     }
 }
 
@@ -149,8 +160,19 @@ pub struct Match {
 impl Match {
     /// Take in a message.
     pub fn update(&mut self, payload: &Payload) -> News {
+        let mut all = News::default();
+        for block in &payload.block {
+            let news = self.step(block);
+            all.new_match |= news.new_match;
+            all.fights.extend(news.fights);
+        }
+        all
+    }
+
+    /// Take in one block. A message can hold several, oldest first, each with its own state of the players.
+    pub fn step(&mut self, block: &Block) -> News {
         let mut news = News::default();
-        let entries = || payload.block.iter().flat_map(|b| &b.data);
+        let entries = || block.data.iter();
         let players = || entries().filter_map(|e| e.public_player_state.as_ref());
         if players().any(|p| {
             self.players
@@ -207,6 +229,15 @@ impl Match {
     }
 
     fn start_fights(&mut self, started: &BTreeSet<u32>) {
+        // The opponent can start one message after us, with a change made at the last second.
+        for fight in self.pending.values_mut() {
+            if let Some(other) = started
+                .get(&fight.other)
+                .and_then(|slot| self.players.get(slot))
+            {
+                fight.theirs = Lineup::of(other);
+            }
+        }
         for slot in started {
             // A fight that never got a result was a draw or against creeps.
             self.pending.remove(slot);
@@ -220,6 +251,7 @@ impl Match {
                 continue;
             };
             let fight = Pending {
+                other: other.player_slot,
                 ours: Lineup::of(player),
                 theirs: Lineup::of(other),
                 score: (player.wins, player.losses),
@@ -258,6 +290,11 @@ impl Match {
     #[must_use]
     pub fn player(&self, slot: u32) -> Option<&Player> {
         self.players.get(&slot)
+    }
+
+    /// Everybody known.
+    pub fn players(&self) -> impl Iterator<Item = &Player> {
+        self.players.values()
     }
 
     /// Everybody else still in the match.
@@ -370,6 +407,95 @@ mod tests {
             p.bot_persona_name = Some("#DAC_BotName_44".into());
         });
         assert!(m.update(&next).new_match);
+    }
+
+    #[test]
+    fn a_late_message_does_not_end_the_match() {
+        let mut m = open();
+        for change in [(|p: &mut Player| p.wins -= 1) as fn(&mut Player), |p| {
+            p.level -= 1;
+        }] {
+            let mut late = sample::shop();
+            late.block[0].data.truncate(1);
+            edit(&mut late, 1, |p| {
+                p.sequence_number = 1;
+                change(p);
+            });
+            assert!(!m.update(&late).new_match);
+            assert_eq!(m.gate(), Gate::Open { me: 1 });
+        }
+
+        // A bot that is out, and an older message about it from before.
+        let mut out = sample::shop();
+        edit(&mut out, 4, |p| {
+            p.sequence_number = 30;
+            p.final_place = 8;
+        });
+        m.update(&out);
+        assert!(!m.update(&sample::shop()).new_match);
+        assert_eq!(m.player(4).unwrap().final_place, 8);
+    }
+
+    #[test]
+    fn a_match_left_early_does_not_vouch_for_the_next_one() {
+        // Both matches have no result yet, so the score says nothing.
+        let start = |sequence: u64, level: i32| {
+            let mut payload = sample::shop();
+            for slot in 1..=8 {
+                edit(&mut payload, slot, |p| {
+                    (p.wins, p.losses) = (0, 0);
+                    (p.sequence_number, p.level) = (sequence, level);
+                });
+            }
+            payload
+        };
+        for sequence in [5, 81] {
+            let mut m = Match::default();
+            m.update(&start(80, 2));
+            assert_eq!(m.gate(), Gate::Open { me: 1 });
+            let mut next = start(sequence, 1);
+            next.block[0].data.truncate(1);
+            assert!(m.update(&next).new_match);
+            assert_eq!(m.gate(), Gate::Waiting { seen: 1 });
+        }
+    }
+
+    #[test]
+    fn two_matches_in_one_message_are_told_apart() {
+        let mut both = sample::shop();
+        let mut next = sample::shop();
+        for slot in 1..=8 {
+            edit(&mut next, slot, |p| {
+                (p.wins, p.losses, p.sequence_number) = (0, 0, 5);
+                p.is_human_player = Some(true);
+            });
+        }
+        both.block.extend(next.block);
+        for mut m in [Match::default(), open()] {
+            assert!(m.update(&both).new_match);
+            assert_eq!(m.gate(), Gate::Refused);
+        }
+    }
+
+    #[test]
+    fn an_opponent_who_starts_later_is_recorded_as_it_fights() {
+        let mut m = open();
+        let mut first = sample::fight();
+        first.block[0].data.truncate(1);
+        m.update(&first);
+        let mut second = sample::fight();
+        edit(&mut second, 2, |p| p.units[1].rank = 3);
+        m.update(&second);
+        let theirs = Lineup::of(m.player(2).unwrap());
+        let fights = m.update(&sample::after_fight()).fights;
+        let ours = Lineup::of(
+            sample::fight().block[0].data[0]
+                .public_player_state
+                .as_ref()
+                .unwrap(),
+        );
+        let mine = fights.iter().find(|f| f.ours == ours).unwrap();
+        assert_eq!(mine.theirs, theirs);
     }
 
     #[test]

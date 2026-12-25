@@ -1,9 +1,12 @@
 // Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
 //! Everything a window shows, and nothing about how it looks.
 
+use std::cell::OnceCell;
+use std::sync::Arc;
+
 use crate::advise::{Advice, Pick, Strategy, advise, next_fight, picks};
 use crate::catalog::Catalog;
-use crate::feed::{Payload, Player};
+use crate::feed::{Block, Payload, Player};
 use crate::predict::Model;
 use crate::state::{Fight, Gate, Match, Phase};
 
@@ -63,6 +66,8 @@ pub enum View {
         me: Me,
         /// Chance to win the next fight in percent, if the model knows.
         chance: Option<i32>,
+        /// Matches the model has seen, while they are too few to rely on it.
+        rough: Option<usize>,
         /// Title and recommendation, best first.
         cards: Vec<(String, Advice)>,
         /// Name and comparison of the heroes in the shop.
@@ -77,9 +82,10 @@ pub enum View {
 pub struct Coach {
     catalog: Catalog,
     game: Match,
-    /// Chosen strategy.
-    pub strategy: Strategy,
+    strategy: Strategy,
     model: Option<Model>,
+    /// The advice takes milliseconds and the window repaints often, so it is kept until something changes.
+    seen: OnceCell<Arc<View>>,
 }
 
 impl Coach {
@@ -91,6 +97,7 @@ impl Coach {
             game: Match::default(),
             strategy: Strategy::default(),
             model: None,
+            seen: OnceCell::new(),
         }
     }
 
@@ -109,6 +116,39 @@ impl Coach {
     /// Use a trained model. One for other game data is ignored.
     pub fn learn(&mut self, model: Option<Model>) {
         self.model = model.filter(|m| m.fits(&self.catalog));
+        self.seen.take();
+    }
+
+    /// Chosen strategy.
+    #[must_use]
+    pub fn strategy(&self) -> Strategy {
+        self.strategy
+    }
+
+    /// Choose a strategy.
+    pub fn follow(&mut self, strategy: Strategy) {
+        self.strategy = strategy;
+        self.seen.take();
+    }
+
+    /// The person at this computer is out, or has won.
+    #[must_use]
+    pub fn finished(&self) -> bool {
+        self.place().is_some()
+    }
+
+    /// Final place of the person at this computer. The last one left has won, even if the game does not say so.
+    fn place(&self) -> Option<u32> {
+        let Gate::Open { me } = self.game.gate() else {
+            return None;
+        };
+        let place = self.game.player(me)?.final_place;
+        let taken = self.game.players().any(|p| p.final_place == 1);
+        match place {
+            0 if !taken && self.game.others(me).next().is_none() => Some(1),
+            0 => None,
+            place => Some(place),
+        }
     }
 
     /// Model in use.
@@ -120,12 +160,24 @@ impl Coach {
     /// Take in a message of the game. Returns whether a new match began, and the fights that ended.
     pub fn update(&mut self, payload: &Payload) -> (bool, Vec<Fight>) {
         let news = self.game.update(payload);
+        self.seen.take();
+        (news.new_match, news.fights)
+    }
+
+    /// The same for one block of a message.
+    pub fn step(&mut self, block: &Block) -> (bool, Vec<Fight>) {
+        let news = self.game.step(block);
+        self.seen.take();
         (news.new_match, news.fights)
     }
 
     /// What to show now.
     #[must_use]
-    pub fn view(&self) -> View {
+    pub fn view(&self) -> Arc<View> {
+        Arc::clone(self.seen.get_or_init(|| Arc::new(self.look())))
+    }
+
+    fn look(&self) -> View {
         let quiet = |title: &str, text: String| View::Quiet {
             title: title.into(),
             text,
@@ -155,9 +207,9 @@ impl Coach {
         let Some(player) = self.game.player(me) else {
             return quiet("Checking the players", String::new());
         };
-        if player.final_place != 0 {
+        if let Some(place) = self.place() {
             return quiet(
-                &format!("Finished in place {}", player.final_place),
+                &format!("Finished in place {place}"),
                 "Start a new match against bots any time.".into(),
             );
         }
@@ -204,6 +256,7 @@ impl Coach {
                 .model
                 .as_ref()
                 .and_then(|m| next_fight(&self.catalog, &self.game, me, m)),
+            rough: self.model.as_ref().and_then(Model::rough),
             cards: cards
                 .into_iter()
                 .map(|a| (a.title(&self.catalog), a))
@@ -264,12 +317,13 @@ mod tests {
     #[test]
     fn a_match_goes_from_waiting_to_cards_and_other_people_get_nothing() {
         let mut coach = Coach::new(Catalog::shipped().unwrap());
-        assert!(matches!(coach.view(), View::Quiet { .. }));
+        assert!(matches!(*coach.view(), View::Quiet { .. }));
         coach.update(&sample::shop());
-        let View::Playing { cards, foes, .. } = coach.view() else {
+        let view = coach.view();
+        let View::Playing { cards, foes, .. } = &*view else {
             panic!("no advice");
         };
-        assert_ne!(cards, []);
+        assert_ne!(*cards, []);
         assert_eq!(foes.len(), 7);
         assert!(foes[0].next && foes.iter().skip(1).all(|f| !f.next));
 
@@ -278,6 +332,60 @@ mod tests {
             p.is_human_player = Some(true);
         }
         coach.update(&other);
-        assert!(matches!(coach.view(), View::Quiet { .. }));
+        assert!(matches!(*coach.view(), View::Quiet { .. }));
+    }
+    #[test]
+    fn the_kept_view_is_replaced_by_every_change() {
+        let mut coach = Coach::new(Catalog::shipped().unwrap());
+        let fresh = |coach: &Coach| {
+            assert_eq!(*coach.view(), coach.look());
+            assert!(Arc::ptr_eq(&coach.view(), &coach.view()));
+            coach.view()
+        };
+        let empty = fresh(&coach);
+        coach.update(&sample::shop());
+        let playing = fresh(&coach);
+        assert_ne!(empty, playing);
+        coach.follow(Strategy::Economy);
+        let saving = fresh(&coach);
+        assert_ne!(playing, saving);
+        let catalog = coach.catalog();
+        let size = 4 + catalog.alliances.len() + catalog.heroes.len();
+        let model = Model {
+            build: catalog.build.clone(),
+            weights: vec![0.1; size],
+            matches: 4,
+            fights: 9,
+            right: 0.7,
+            simple: 0.6,
+        };
+        coach.learn(Some(model));
+        assert_ne!(saving, fresh(&coach));
+        assert!(matches!(
+            &*coach.view(),
+            View::Playing { rough: Some(4), .. }
+        ));
+    }
+    #[test]
+    fn the_last_one_left_has_won() {
+        let mut coach = Coach::new(Catalog::shipped().unwrap());
+        let mut payload = sample::shop();
+        for entry in &mut payload.block[0].data {
+            if let Some(p) = &mut entry.public_player_state {
+                p.final_place = if p.player_slot == 1 { 0 } else { p.player_slot };
+            }
+        }
+        coach.update(&payload);
+        assert!(coach.finished());
+        // A bot has won and the own place is still to come.
+        for entry in &mut payload.block[0].data {
+            if let Some(p) = &mut entry.public_player_state
+                && p.player_slot == 2
+            {
+                p.final_place = 1;
+            }
+        }
+        coach.update(&payload);
+        assert!(!coach.finished());
     }
 }

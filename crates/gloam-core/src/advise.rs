@@ -15,6 +15,8 @@ use crate::state::{Lineup, Match, Phase};
 const CARDS: usize = 6;
 /// Below this health a round lost can be the last one.
 const DANGER: i32 = 30;
+/// From this level on, a level up gives another place. Everybody starts with room for three heroes.
+const ROOM_FROM: i32 = 3;
 
 /// How the player wants to play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,6 +91,8 @@ pub enum Action {
     Take(u32),
     /// Buy the hero in this shop place, counted from 1.
     Buy(usize, i64),
+    /// Sell the first hero, from the bench, to buy the hero in this shop place.
+    Sell(i64, usize, i64),
     /// Buy experience until the next level, for this much gold.
     BuyXp(i32),
     /// Ask for new shop cards.
@@ -144,12 +148,16 @@ impl Advice {
             ),
             Action::Take(item) => format!("Take {}", catalog.item(*item)),
             Action::Buy(place, id) => format!("Buy {} (shop {place})", hero(id)),
+            Action::Sell(old, place, new) => {
+                format!("Sell {}, buy {} (shop {place})", hero(old), hero(new))
+            }
             Action::BuyXp(gold) => format!("Level up, {gold} gold"),
             Action::Reroll => "Reroll shop".into(),
             Action::Save => "Save your gold".into(),
             Action::Field(id) => format!("Put {} on the board", hero(id)),
+            Action::Swap(new, old) if new == old => format!("Swap in your better {}", hero(new)),
             Action::Swap(new, old) => format!("Swap in {} for {}", hero(new), hero(old)),
-            Action::Equip(item, id) => format!("{} ke {}", catalog.item(*item), hero(id)),
+            Action::Equip(item, id) => format!("Give {} to {}", catalog.item(*item), hero(id)),
             Action::Place(_) => "Move your heroes".into(),
         }
     }
@@ -191,15 +199,23 @@ pub fn advise(
         return Table::finish(take);
     }
     let mut cards = Vec::new();
+    let field = table.field().filter(|a| a.score() > 0);
+    cards.extend(table.sell(field.as_ref()));
     if game.phase(slot) != Phase::Fight {
-        let field = table.field().filter(|a| a.score() > 0);
-        cards.extend(table.place(field.as_ref()));
-        cards.extend(field);
-        cards.extend(table.equip());
+        let board = table.board_after(field.as_ref());
+        cards.extend(table.place(&board));
+        cards.extend(table.equip(&board));
+        cards.extend(field.clone());
     }
-    let buys = table.buy();
+    // What to buy is judged by the board the player has after the hero from the bench is in.
+    let ready = table.ready(field.as_ref());
+    let later = Table::new(catalog, game, &ready, mine, strategy, model);
+    let buys = later.buy();
     let combines = mine.shop_units.iter().any(|c| {
-        c.gold_cost <= me.gold && (c.will_combine_two_stars || c.will_combine_three_stars)
+        c.gold_cost <= me.gold
+            && (c.will_combine_two_stars
+                || c.will_combine_three_stars
+                || later.completes(c.unit_id).is_some())
     });
     cards.extend(buys);
     cards.extend(table.level());
@@ -251,6 +267,7 @@ impl<'a> Table<'a> {
             unit_id: card.unit_id,
             position: Position { x: 0, y: -1 },
             rank: old + 1,
+            ..Unit::default()
         };
         if old > 0 {
             // The merged hero takes over the place and the item of the copy on the board.
@@ -265,7 +282,8 @@ impl<'a> Table<'a> {
             }
             after.units.retain(|u| !same(u));
         }
-        if unit.position.y < 0 && !after.board().any(|u| u.unit_id == unit.unit_id) {
+        if unit.position.y < 0 {
+            let double = after.board().any(|u| u.unit_id == unit.unit_id);
             let count = self.heroes(&after);
             let weakest = after
                 .units
@@ -277,6 +295,7 @@ impl<'a> Table<'a> {
             if count < after.board_unit_limit {
                 unit.position.y = 0;
             } else if let Some((i, worth)) = weakest
+                && !double
                 && worth < self.worth(&unit)
             {
                 after.units.remove(i);
@@ -317,9 +336,16 @@ impl<'a> Table<'a> {
             })
             .collect();
         let cell = used
-            .then(|| plan(self.catalog, &units.iter().collect::<Vec<_>>(), self.next))
+            .then(|| {
+                plan(
+                    self.catalog,
+                    &units.iter().collect::<Vec<_>>(),
+                    self.rival(),
+                )
+            })
             .flatten()
-            .and_then(|p| p.spots.into_iter().find(|s| s.hero == hero.id))
+            // The new hero is the last one; the same hero can be on the board already.
+            .and_then(|p| p.spots.into_iter().rfind(|s| s.hero == hero.id))
             .map(|s| s.to);
         let count = |p: &Player| self.catalog.count(&p.board().map(|u| u.unit_id).collect());
         let counts = count(&after);
@@ -396,7 +422,7 @@ impl<'a> Table<'a> {
                 ));
             } else if b > a && b > 1 && alliance.steps.contains(&(b + 1)) {
                 out.push(reason(
-                    weight / 10,
+                    (weight / 10).max(1),
                     format!("{} alliance needs 1 more hero", alliance.name),
                 ));
             }
@@ -404,7 +430,8 @@ impl<'a> Table<'a> {
         out
     }
 
-    /// Change of the win chance against the next opponent, or on average, in percent.
+    /// Change of the win chance against the next opponent, or on average, in percent. While the model has seen few
+    /// matches the change is shown but does not count.
     fn chance(&self, change: impl Fn(&mut Lineup)) -> Option<Reason> {
         let model = self.model?;
         let ours = Lineup::of(self.me);
@@ -415,12 +442,26 @@ impl<'a> Table<'a> {
             self.win(model, &ours, &foes)?,
             self.win(model, &changed, &foes)?,
         );
-        let points = (after - before) / 3;
-        (points != 0).then(|| {
-            reason(
-                points,
+        if after == before {
+            return None;
+        }
+        Some(match model.rough() {
+            Some(n) => reason(
+                0,
+                format!("Win chance {before}% to {after}% (rough, only {n} matches)"),
+            ),
+            None => reason(
+                (after - before) / 3,
                 format!("Win chance {before}% to {after}% (from training)"),
-            )
+            ),
+        })
+    }
+
+    /// The opponent to place the heroes against. With one left, the game does not have to name it.
+    fn rival(&self) -> Option<&Player> {
+        self.next.or(match self.foes.as_slice() {
+            [only] => Some(*only),
+            _ => None,
         })
     }
 
@@ -479,6 +520,59 @@ impl<'a> Table<'a> {
             .collect()
     }
 
+    /// Sell a hero from the bench when that pays for a better one, or makes room for it. Only for a purchase that can be
+    /// named, because selling without a goal costs strength.
+    fn sell(&self, field: Option<&Advice>) -> Option<Advice> {
+        let bench_full = self.me.bench().count() >= self.catalog.rules.bench;
+        let coming = match field.map(|a| &a.action) {
+            Some(Action::Field(id) | Action::Swap(id, _)) => Some(*id),
+            _ => None,
+        };
+        (1..)
+            .zip(&self.mine.shop_units)
+            .filter_map(|(place, card)| {
+                let hero = self.hero(card.unit_id)?;
+                let merges = card.will_combine_two_stars || card.will_combine_three_stars;
+                let old = self
+                    .me
+                    .bench()
+                    .filter(|u| u.can_be_sold && u.gold_value > 0)
+                    .filter(|u| self.hero(u.unit_id).is_some())
+                    .filter(|u| u.unit_id != card.unit_id && Some(u.unit_id) != coming)
+                    // Copies are on their way to a star.
+                    .filter(|u| self.me.copies(u.unit_id) < 2)
+                    .filter(|u| self.me.gold + u.gold_value >= card.gold_cost)
+                    .min_by_key(|u| self.worth(u))?;
+                let after = self.after_buying(card);
+                let reason_to_sell = if merges && card.gold_cost > self.me.gold {
+                    format!("Gives {} gold, then you can pay for it", old.gold_value)
+                } else if !merges
+                    && bench_full
+                    // A better hero on the bench goes first.
+                    && field.is_none()
+                    && after.board().any(|u| u.entindex == -1)
+                    && self.worth(old) <= hero.cost
+                {
+                    "Your bench is full: this makes room".into()
+                } else {
+                    return None;
+                };
+                let mut reasons = self.why_buy(hero, card);
+                let after = Lineup::of(&after);
+                reasons.extend(self.chance(|side| *side = after.clone()));
+                reasons.push(reason(1, reason_to_sell));
+                reasons.push(reason(
+                    -1,
+                    format!("You lose {}", self.catalog.hero(old.unit_id)),
+                ));
+                Some(Advice {
+                    action: Action::Sell(old.unit_id, place, card.unit_id),
+                    reasons,
+                })
+            })
+            .max_by_key(Advice::score)
+    }
+
     /// Cards of this hero in the shop, if buying all needed ones makes two stars and there is gold for them.
     fn completes(&self, hero: i64) -> Option<usize> {
         let single = self
@@ -488,6 +582,10 @@ impl<'a> Table<'a> {
             .filter(|u| u.unit_id == hero && u.stars() == 1)
             .count();
         let needed = 3_usize.checked_sub(single)?;
+        // The last card merges; the ones before it need places.
+        if self.me.bench().count() + needed > self.catalog.rules.bench + 1 {
+            return None;
+        }
         let prices: Vec<_> = self
             .mine
             .shop_units
@@ -522,14 +620,29 @@ impl<'a> Table<'a> {
                 ));
             }
         }
-        let before = self.me.owned();
-        if !before.contains(&hero.id) {
-            let mut after = before.clone();
-            after.insert(hero.id);
-            out.extend(self.alliances(&before, &after));
+        let after = self.after_buying(card);
+        // Only heroes on the board count for an alliance.
+        if owned == 0 {
+            let after = after.board().map(|u| u.unit_id).collect();
+            out.extend(self.alliances(&self.fielded(), &after));
         }
-        let total = i32::try_from(self.me.units.len()).unwrap_or(i32::MAX);
-        if total < self.me.board_unit_limit {
+        let leaves = self
+            .me
+            .board()
+            .find(|u| after.units.iter().all(|a| a.entindex != u.entindex));
+        if !card.will_combine_two_stars
+            && !card.will_combine_three_stars
+            && let Some(old) = leaves
+        {
+            out.push(reason(
+                ((hero.cost - self.worth(old) + 1) / 2).clamp(1, 3),
+                format!(
+                    "Stronger than {} on your board",
+                    self.catalog.hero(old.unit_id)
+                ),
+            ));
+        }
+        if self.army() < self.me.board_unit_limit {
             out.push(reason(4, "Your board has room"));
         }
         if self.danger {
@@ -547,11 +660,10 @@ impl<'a> Table<'a> {
         if !rivals.is_empty() {
             out.push(reason(
                 -(rivals.iter().sum::<i32>() / 3).clamp(1, 3),
-                format!(
-                    "Taken by others: {1} copies, {0} players",
-                    rivals.len(),
-                    rivals.iter().sum::<i32>()
-                ),
+                match rivals.iter().sum::<i32>() {
+                    1 => "Others have 1 copy".into(),
+                    n => format!("Others have {n} copies"),
+                },
             ));
         }
         out.extend(self.spending(card.gold_cost));
@@ -561,7 +673,7 @@ impl<'a> Table<'a> {
     fn level(&self) -> Option<Advice> {
         let rules = &self.catalog.rules;
         let missing = self.me.next_level_xp - self.me.xp;
-        if self.me.next_level_xp <= 0 || missing <= 0 {
+        if self.me.next_level_xp <= 0 || missing <= 0 || self.me.level < ROOM_FROM {
             return None;
         }
         let buys = (missing + rules.xp - 1) / rules.xp;
@@ -573,8 +685,7 @@ impl<'a> Table<'a> {
             4 * self.weights.level / 10,
             format!("Level {} gives room for 1 more hero", self.me.level + 1),
         )];
-        let limit = usize::try_from(self.me.board_unit_limit).unwrap_or(0);
-        if self.me.units.len() > limit {
+        if self.army() > self.me.board_unit_limit {
             reasons.push(reason(2, "You have a hero ready for it"));
         } else {
             reasons.push(reason(-3, "No hero ready for it yet"));
@@ -665,30 +776,40 @@ impl<'a> Table<'a> {
 
     fn field(&self) -> Option<Advice> {
         let on_board = self.fielded();
-        let mut bench: Vec<_> = self
-            .me
-            .bench()
-            .filter(|u| self.hero(u.unit_id).is_some() && !on_board.contains(&u.unit_id))
-            .collect();
-        bench.sort_by_key(|u| Reverse(self.worth(u)));
-        let count = self.heroes(self.me);
-        if count < self.me.board_unit_limit {
-            let free = self.me.board_unit_limit - count;
+        let known = |u: &&Unit| self.hero(u.unit_id).is_some();
+        let bench = self.me.bench().filter(known);
+        let free = self.me.board_unit_limit - self.heroes(self.me);
+        if free > 0 {
             return bench
-                .into_iter()
                 .map(|unit| self.why_field(unit, None, &on_board, free))
-                .max_by_key(Advice::score);
+                .max_by_key(|a| (a.score(), self.fielded_worth(&a.action)));
         }
-        let weakest = self
-            .me
-            .board()
-            .filter(|u| self.hero(u.unit_id).is_some())
-            .min_by_key(|u| self.worth(u))?;
+        // Every weaker hero is tried: the one that costs least gold can be the one that holds an alliance.
         bench
-            .into_iter()
-            .filter(|u| self.worth(u) > self.worth(weakest))
-            .map(|unit| self.why_field(unit, Some(weakest), &on_board, 0))
-            .max_by_key(Advice::score)
+            .flat_map(|unit| {
+                let double = on_board.contains(&unit.unit_id);
+                let board = self.me.board().filter(known);
+                board
+                    // A second copy only takes the place of the first one; anything else weakens the alliances.
+                    .filter(move |old| !double || old.unit_id == unit.unit_id)
+                    .filter(|old| self.worth(old) < self.worth(unit))
+                    .map(move |old| (unit, old))
+            })
+            .map(|(unit, old)| (old, self.why_field(unit, Some(old), &on_board, 0)))
+            .max_by_key(|(old, a)| {
+                let worth = self.fielded_worth(&a.action);
+                (a.score(), Reverse(self.worth(old)), worth)
+            })
+            .map(|(_, advice)| advice)
+    }
+
+    /// Worth of the hero that the advice brings in, to decide between equal scores.
+    fn fielded_worth(&self, action: &Action) -> i32 {
+        let (Action::Field(id) | Action::Swap(id, _)) = action else {
+            return 0;
+        };
+        let bench = self.me.bench().filter(|u| u.unit_id == *id);
+        bench.map(|u| self.worth(u)).max().unwrap_or(0)
     }
 
     fn why_field(
@@ -701,6 +822,9 @@ impl<'a> Table<'a> {
         let mut reasons = Vec::new();
         if free > 0 {
             reasons.push(reason(8, format!("Free places on the board: {free}")));
+            if on_board.contains(&unit.unit_id) {
+                reasons.push(reason(-3, "The same hero is on the board already"));
+            }
         }
         let stars = unit.stars();
         if let Some(weak) = out {
@@ -713,7 +837,14 @@ impl<'a> Table<'a> {
             reasons.push(reason(2, format!("Already {stars}-star")));
         }
         let mut after = on_board.clone();
-        if let Some(weak) = out {
+        if let Some(weak) = out
+            && self
+                .me
+                .board()
+                .filter(|u| u.unit_id == weak.unit_id)
+                .count()
+                == 1
+        {
             after.remove(&weak.unit_id);
         }
         after.insert(unit.unit_id);
@@ -802,9 +933,15 @@ impl<'a> Table<'a> {
     }
 
     /// Best carrier without an item.
-    fn carrier(&self, item: &Item, taken: &BTreeSet<i64>) -> Option<(&Unit, Vec<Reason>)> {
-        self.me
-            .board()
+    fn carrier<'u>(
+        &self,
+        item: &Item,
+        board: &[&'u Unit],
+        taken: &BTreeSet<i64>,
+    ) -> Option<(&'u Unit, Vec<Reason>)> {
+        board
+            .iter()
+            .copied()
             .filter(|u| !taken.contains(&u.entindex))
             .filter_map(|u| Some((u, self.suits(item, u)?)))
             .max_by_key(|(_, why)| why.iter().map(|r| r.points).sum::<i32>())
@@ -818,22 +955,42 @@ impl<'a> Table<'a> {
             .collect()
     }
 
-    fn equip(&self) -> Vec<Advice> {
+    /// Items for the heroes that will fight. Items of heroes who sit out are free to move.
+    fn equip(&self, board: &[&Unit]) -> Vec<Advice> {
+        let idle = |entindex: i64| {
+            let mut mine = self.me.units.iter();
+            mine.find(|u| u.entindex == entindex)
+                .filter(|_| board.iter().all(|u| u.entindex != entindex))
+        };
         let mut taken = self.carriers();
         let mut free: Vec<_> = self
             .me
             .item_slots
             .iter()
-            .filter(|s| s.assigned_unit_entindex.is_none())
-            .filter_map(|s| self.catalog.items.get(&s.item_id))
+            .filter_map(|s| {
+                let owner = match s.assigned_unit_entindex {
+                    Some(entindex) => Some(idle(entindex)?),
+                    None => None,
+                };
+                Some((self.catalog.items.get(&s.item_id)?, owner))
+            })
             .collect();
-        free.sort_by_key(|i| Reverse(i.tier));
+        free.sort_by_key(|(item, _)| Reverse(item.tier));
         let mut out = Vec::new();
-        for item in free {
-            let Some((unit, mut reasons)) = self.carrier(item, &taken) else {
+        for (item, owner) in free {
+            let Some((unit, mut reasons)) = self.carrier(item, board, &taken) else {
                 continue;
             };
             reasons.extend(item.against.and_then(|s| self.threat(s)));
+            if let Some(owner) = owner {
+                let name = self.catalog.hero(owner.unit_id);
+                reasons.push(reason(1, format!("{name} sits out and does not use it")));
+            }
+            // Even a hero it does not suit is better than nobody.
+            let sum: i32 = reasons.iter().map(|r| r.points).sum();
+            if sum <= 0 {
+                reasons.push(reason(1 - sum, "Nobody uses it yet"));
+            }
             taken.insert(unit.entindex);
             out.push(Advice {
                 action: Action::Equip(item.id, unit.unit_id),
@@ -841,6 +998,13 @@ impl<'a> Table<'a> {
             });
         }
         out
+    }
+
+    /// Heroes on the board and the bench, without an Underlord.
+    fn army(&self) -> i32 {
+        let mine = self.me.units.iter();
+        let n = mine.filter(|u| self.hero(u.unit_id).is_some()).count();
+        i32::try_from(n).unwrap_or(i32::MAX)
     }
 
     /// Heroes on the board. An Underlord or a barricade takes no place of a hero.
@@ -897,6 +1061,7 @@ impl<'a> Table<'a> {
         let Some(reward) = &self.mine.oldest_unclaimed_reward else {
             return Vec::new();
         };
+        let board: Vec<_> = self.me.board().collect();
         let have: BTreeSet<_> = self.me.item_slots.iter().map(|s| s.item_id).collect();
         reward
             .choices
@@ -905,7 +1070,7 @@ impl<'a> Table<'a> {
             .filter_map(|c| self.catalog.items.get(&c.item_id))
             .map(|item| {
                 let mut reasons = vec![reason(item.tier * 2, format!("Tier {} item", item.tier))];
-                if let Some((unit, why)) = self.carrier(item, &self.carriers()) {
+                if let Some((unit, why)) = self.carrier(item, &board, &self.carriers()) {
                     let points = why.iter().map(|r| r.points).sum::<i32>();
                     reasons.push(reason(
                         points,
@@ -928,8 +1093,8 @@ impl<'a> Table<'a> {
             .collect()
     }
 
-    /// Best cells, as if the recommended hero were already on the board.
-    fn place(&self, field: Option<&Advice>) -> Option<Advice> {
+    /// The board once the recommended hero is on it.
+    fn board_after(&self, field: Option<&Advice>) -> Vec<&Unit> {
         let (new, old) = match field.map(|a| &a.action) {
             Some(Action::Field(new)) => (Some(*new), None),
             Some(Action::Swap(new, old)) => (Some(*new), Some(*old)),
@@ -948,7 +1113,26 @@ impl<'a> Table<'a> {
                 .filter(|u| Some(u.unit_id) == new)
                 .max_by_key(|u| u.stars()),
         );
-        let plan = plan(self.catalog, &units, self.next)?;
+        units
+    }
+
+    /// The own state once the recommended hero is on the board.
+    fn ready(&self, field: Option<&Advice>) -> Player {
+        let board: BTreeSet<_> = self.board_after(field).iter().map(|u| u.entindex).collect();
+        let mut ready = self.me.clone();
+        for unit in &mut ready.units {
+            if !board.contains(&unit.entindex) {
+                unit.position.y = -1;
+            } else if unit.position.y < 0 {
+                unit.position.y = 0;
+            }
+        }
+        ready
+    }
+
+    /// Best cells for these heroes.
+    fn place(&self, units: &[&Unit]) -> Option<Advice> {
+        let plan = plan(self.catalog, units, self.rival())?;
         if !plan.spots.iter().any(Spot::moves) {
             return None;
         }
@@ -977,7 +1161,8 @@ pub struct Pick {
     pub affordable: bool,
     /// The hero would change the board right away.
     pub used: bool,
-    /// Win chance now and with the hero in percent, against the next opponent. `None` without a trained model.
+    /// Win chance without and with the hero in percent, against the next opponent, once the hero recommended from the
+    /// bench is in. `None` without a trained model.
     pub next: Option<(i32, i32)>,
     /// The same on average against everybody still in.
     pub all: Option<(i32, i32)>,
@@ -989,7 +1174,7 @@ pub struct Pick {
     pub reasons: Vec<Reason>,
 }
 
-/// Compare all heroes in the shop.
+/// Compare all heroes in the shop, for the board after the hero recommended from the bench is in.
 #[must_use]
 pub fn picks(
     catalog: &Catalog,
@@ -1001,7 +1186,9 @@ pub fn picks(
     let (Some(me), Some(mine)) = (game.player(slot), game.mine()) else {
         return Vec::new();
     };
-    let table = Table::new(catalog, game, me, mine, strategy, model);
+    let now = Table::new(catalog, game, me, mine, strategy, model);
+    let ready = now.ready(now.field().filter(|a| a.score() > 0).as_ref());
+    let table = Table::new(catalog, game, &ready, mine, strategy, model);
     (1..)
         .zip(&mine.shop_units)
         .filter_map(|(place, card)| table.pick(place, card))
@@ -1020,7 +1207,7 @@ pub fn next_fight(catalog: &Catalog, game: &Match, slot: u32, model: &Model) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feed::Payload;
+    use crate::feed::{ItemSlot, Payload};
     use crate::sample;
 
     fn cards(payload: &Payload, strategy: Strategy) -> Vec<Advice> {
@@ -1060,7 +1247,7 @@ mod tests {
         // The hero from the bench is part of the plan, and the mage leaves the front.
         assert!(spots.iter().any(|s| s.hero == 4 && s.from.is_none()));
         assert!(spots.iter().any(|s| s.hero == 13 && s.to.1 <= 1));
-        assert!(find(&cards, |a| matches!(a, Action::Equip(10103, 20 | 81))).is_some());
+        assert!(find(&cards, |a| matches!(a, Action::Equip(10103, 4 | 20 | 81))).is_some());
         assert!(cards.is_sorted_by_key(|a| Reverse(a.score())));
         assert!(cards.iter().all(|a| !a.reasons.is_empty()));
     }
@@ -1097,6 +1284,289 @@ mod tests {
         for card in cards(&full, Strategy::Tempo) {
             assert!(!matches!(card.action, Action::Buy(place, _) if place != 1));
         }
+    }
+
+    /// A board of `on` and a bench of `off`: hero and stars.
+    fn army(payload: &mut Payload, on: &[(i64, u32)], off: &[(i64, u32)]) {
+        let me = me(payload);
+        let unit = me.units[0].clone();
+        let all = on.iter().map(|u| (u, 0)).chain(off.iter().map(|u| (u, -1)));
+        me.units = (0..)
+            .zip(all)
+            .map(|(x, ((unit_id, rank), y))| Unit {
+                entindex: i64::from(x) + 1,
+                unit_id: *unit_id,
+                position: Position { x: x % 8, y },
+                rank: *rank,
+                ..unit.clone()
+            })
+            .collect();
+        me.item_slots.clear();
+    }
+
+    #[test]
+    fn a_full_bench_names_what_to_sell_for_a_better_hero() {
+        let sale = |bench: &[(i64, u32)], gold: i32| {
+            let mut payload = sample::shop();
+            let board = [(125, 1), (81, 3), (13, 3), (27, 3), (5, 3)];
+            army(&mut payload, &board, bench);
+            me(&mut payload).gold = gold;
+            mine(&mut payload).shop_units.drain(..3);
+            cards(&payload, Strategy::Tempo)
+                .into_iter()
+                .find(|a| matches!(a.action, Action::Sell(..)))
+                .map(|a| a.action)
+        };
+        // Pairs that are being collected. Axe costs five and beats the 1-star Snapfire on the board.
+        let mut bench = [4, 4, 9, 9, 31, 31, 2, 2].map(|id| (id, 1));
+        assert_eq!(sale(&bench, 35), None);
+        // Now one of them is single.
+        bench[7] = (4, 1);
+        assert_eq!(sale(&bench, 35), Some(Action::Sell(2, 1, 1)));
+        // With a place on the bench, or without the gold, nothing is sold.
+        assert_eq!(sale(&bench[1..], 35), None);
+        assert_eq!(sale(&bench, 3), None);
+    }
+
+    #[test]
+    fn selling_can_pay_for_a_star() {
+        let mut payload = sample::shop();
+        me(&mut payload).gold = 0;
+        mine(&mut payload).shop_units.truncate(1);
+        // Slardar costs one, and Tidehunter is the only hero nobody needs.
+        let board = [(20, 1), (81, 1), (13, 1), (27, 1), (1, 1)];
+        army(&mut payload, &board, &[(20, 1), (52, 1)]);
+        let sale = |p: &Payload| {
+            find(&cards(p, Strategy::Balanced), |a| {
+                *a == Action::Sell(52, 1, 20)
+            })
+            .is_some()
+        };
+        assert!(sale(&payload));
+        me(&mut payload).units[6].can_be_sold = false;
+        assert!(!sale(&payload));
+    }
+
+    #[test]
+    fn a_level_is_only_advised_when_it_gives_a_place() {
+        let level = |level: i32, limit: i32| {
+            let mut payload = sample::shop();
+            let me = me(&mut payload);
+            (me.level, me.board_unit_limit, me.xp, me.next_level_xp) = (level, limit, 0, 1);
+            mine(&mut payload).shop_units.clear();
+            find(&cards(&payload, Strategy::Tempo), |a| {
+                matches!(a, Action::BuyXp(_))
+            })
+            .is_some()
+        };
+        assert!(!level(1, 3) && !level(2, 3));
+        assert!(level(3, 3));
+        // An extra place, as seen in a recording.
+        assert!(level(4, 5));
+    }
+
+    #[test]
+    fn alliances_count_what_will_be_on_the_board() {
+        // Five strong heroes: a single Axe would stay on the bench.
+        let mut payload = sample::shop();
+        let board = [(20, 3), (81, 3), (13, 3), (27, 3), (52, 3)];
+        army(&mut payload, &board, &[]);
+        let catalog = Catalog::shipped().unwrap();
+        let mut game = Match::default();
+        game.update(&payload);
+        let all = picks(&catalog, &game, 1, Strategy::Balanced, None);
+        for pick in all.iter().filter(|p| p.hero != 20) {
+            assert!(!pick.used);
+            let texts = pick.reasons.iter().map(|r| &r.text);
+            assert_eq!(texts.filter(|t| t.contains("alliance")).count(), 0);
+        }
+    }
+
+    #[test]
+    fn second_copies_fill_free_places_and_better_ones_replace() {
+        let fielded = |on: &[(i64, u32)], off: &[(i64, u32)]| {
+            let mut payload = sample::shop();
+            army(&mut payload, on, off);
+            cards(&payload, Strategy::Balanced)
+                .into_iter()
+                .map(|a| a.action)
+                .find(|a| matches!(a, Action::Field(_) | Action::Swap(..)))
+        };
+        let four = [(20, 1), (81, 1), (13, 1), (27, 1)];
+        assert_eq!(fielded(&four, &[(20, 1)]), Some(Action::Field(20)));
+        // Another hero is better than a second copy.
+        assert_eq!(fielded(&four, &[(20, 1), (52, 1)]), Some(Action::Field(52)));
+        let five = [(20, 1), (81, 1), (13, 1), (27, 1), (52, 1)];
+        assert_eq!(fielded(&five, &[(20, 1)]), None);
+        assert_eq!(fielded(&five, &[(20, 2)]), Some(Action::Swap(20, 20)));
+    }
+
+    #[test]
+    fn the_order_of_the_heroes_does_not_hide_a_swap() {
+        // Legion Commander and Storm Spirit cost the same; with Dragon Knight only one of them makes an alliance.
+        let mut board = [(5, 1), (10, 1), (16, 1)];
+        let catalog = Catalog::shipped().unwrap();
+        let id = |name: &str| {
+            *catalog
+                .heroes
+                .iter()
+                .find(|(_, h)| h.name == name)
+                .unwrap()
+                .0
+        };
+        let names = ["Legion Commander", "Lifestealer", "Storm Spirit"];
+        for (place, name) in board.iter_mut().zip(names) {
+            place.0 = id(name);
+        }
+        let new = id("Dragon Knight");
+        let storm = board[2].0;
+        for _ in 0..3 {
+            board.rotate_left(1);
+            let mut payload = sample::shop();
+            army(&mut payload, &board, &[(new, 1)]);
+            me(&mut payload).board_unit_limit = 3;
+            let cards = cards(&payload, Strategy::Tempo);
+            assert!(find(&cards, |a| *a == Action::Swap(new, storm)).is_some());
+        }
+    }
+
+    #[test]
+    fn the_shop_is_judged_after_the_recommended_swap() {
+        // A 3-star hero comes in for the only weak one, so a single Axe would beat nobody.
+        let mut payload = sample::shop();
+        let board = [(125, 1), (81, 3), (13, 3), (27, 3), (5, 3)];
+        army(&mut payload, &board, &[(4, 3)]);
+        let catalog = Catalog::shipped().unwrap();
+        let mut game = Match::default();
+        game.update(&payload);
+        let axe = |game: &Match| {
+            let all = picks(&catalog, game, 1, Strategy::Balanced, None);
+            all.into_iter().find(|p| p.hero == 1).unwrap().used
+        };
+        assert!(!axe(&game));
+        me(&mut payload).units.pop();
+        let mut game = Match::default();
+        game.update(&payload);
+        assert!(axe(&game));
+    }
+
+    #[test]
+    fn the_cell_of_a_second_copy_is_its_own() {
+        let mut payload = sample::shop();
+        army(&mut payload, &[(20, 1), (1, 1)], &[]);
+        mine(&mut payload).shop_units.drain(..3);
+        let catalog = Catalog::shipped().unwrap();
+        let mut game = Match::default();
+        game.update(&payload);
+        let pick = picks(&catalog, &game, 1, Strategy::Balanced, None).remove(0);
+        let two = Unit {
+            unit_id: 1,
+            position: Position { x: 0, y: -1 },
+            ..Unit::default()
+        };
+        let mut units: Vec<_> = game.player(1).unwrap().board().collect();
+        units.push(&two);
+        let plan = plan(&catalog, &units, game.player(2)).unwrap();
+        let own = plan.spots.iter().find(|s| s.from.is_none()).unwrap();
+        assert_eq!((pick.hero, pick.cell), (1, Some(own.to)));
+    }
+
+    #[test]
+    fn a_free_reroll_waits_for_the_cards_that_make_a_star() {
+        let mut payload = sample::fight();
+        let mut card = mine(&mut payload).shop_units[1].clone();
+        card.unit_id = 52;
+        mine(&mut payload).shop_units = vec![card.clone(), card];
+        mine(&mut payload).reroll_cost = Some(0);
+        for strategy in Strategy::ALL {
+            let cards = cards(&payload, strategy);
+            let at = |want: fn(&Action) -> bool| cards.iter().position(|a| want(&a.action));
+            let buy = at(|a| matches!(a, Action::Buy(_, 52))).unwrap();
+            assert!(at(|a| *a == Action::Reroll).is_none_or(|reroll| reroll > buy));
+        }
+    }
+
+    #[test]
+    fn cards_that_need_more_bench_places_than_there_are_get_no_promise() {
+        let promised = |bench: &[(i64, u32)]| {
+            let mut payload = sample::fight();
+            let board = [(20, 1), (81, 1), (13, 1), (27, 1), (5, 1)];
+            army(&mut payload, &board, bench);
+            let mut card = mine(&mut payload).shop_units[1].clone();
+            card.unit_id = 52;
+            mine(&mut payload).shop_units = vec![card; 3];
+            let cards = cards(&payload, Strategy::Balanced);
+            let mut reasons = cards.iter().flat_map(|a| &a.reasons);
+            reasons.any(|r| r.text.contains("all 3 cards"))
+        };
+        let bench = [4, 4, 9, 9, 31, 31, 2].map(|id| (id, 1));
+        assert!(!promised(&bench));
+        assert!(promised(&bench[..6]));
+    }
+
+    #[test]
+    fn an_item_nobody_uses_goes_to_somebody() {
+        let mut payload = sample::shop();
+        army(&mut payload, &[(20, 1), (4, 1)], &[]);
+        let catalog = Catalog::shipped().unwrap();
+        let item = catalog
+            .items
+            .values()
+            .find(|i| i.name == "Void Stone")
+            .unwrap()
+            .id;
+        me(&mut payload).item_slots = vec![ItemSlot {
+            item_id: item,
+            assigned_unit_entindex: None,
+        }];
+        let cards = cards(&payload, Strategy::Balanced);
+        assert!(find(&cards, |a| matches!(a, Action::Equip(..))).is_some());
+    }
+
+    #[test]
+    fn items_go_to_heroes_who_fight() {
+        let mut payload = sample::shop();
+        // Heroes 1 to 5 on the board, hero 6 on the bench: it comes in for the weakest.
+        let board = [(20, 2), (81, 2), (13, 2), (27, 2), (52, 1)];
+        army(&mut payload, &board, &[(4, 3), (9, 1)]);
+        let slot = |entindex| ItemSlot {
+            item_id: 10103,
+            assigned_unit_entindex: entindex,
+        };
+        me(&mut payload).item_slots = vec![slot(None), slot(Some(7)), slot(Some(5))];
+        mine(&mut payload).shop_units.clear();
+        let cards = cards(&payload, Strategy::Balanced);
+        assert!(find(&cards, |a| *a == Action::Swap(4, 52)).is_some());
+        let equipped: Vec<_> = cards
+            .iter()
+            .filter_map(|a| match a.action {
+                Action::Equip(_, hero) => Some(hero),
+                _ => None,
+            })
+            .collect();
+        // The one on the bench and the one that leaves give theirs up, and nobody gets two.
+        assert_eq!(equipped.len(), 3);
+        assert!(!equipped.contains(&52) && !equipped.contains(&9));
+        assert_eq!(equipped.iter().collect::<BTreeSet<_>>().len(), 3);
+    }
+
+    #[test]
+    fn the_last_opponent_does_not_have_to_be_named() {
+        let mut payload = sample::shop();
+        for entry in &mut payload.block[0].data {
+            if let Some(p) = &mut entry.public_player_state {
+                p.opponent_player_slot = None;
+                p.final_place = u32::from(p.player_slot > 2) * p.player_slot;
+            }
+        }
+        let place = |p: &Payload| {
+            let cards = cards(p, Strategy::Balanced);
+            find(&cards, |a| matches!(a, Action::Place(_))).cloned()
+        };
+        let unnamed = place(&payload);
+        me(&mut payload).opponent_player_slot = Some(2);
+        assert!(unnamed.is_some());
+        assert_eq!(unnamed, place(&payload));
     }
 
     #[test]
@@ -1157,6 +1627,20 @@ mod tests {
         // Slardar merges to two stars in its place; Axe costs five and joins.
         assert_eq!((all[0].hero, all[3].hero), (20, 1));
         assert!(all[3].next.unwrap().1 > all[0].next.unwrap().1);
+
+        // A guess from four matches is shown but does not move the cards.
+        let chances = |matches| {
+            let model = Model {
+                matches,
+                ..model.clone()
+            };
+            let cards = advise(&catalog, &game, 1, Strategy::Balanced, Some(&model));
+            let reasons = cards.into_iter().flat_map(|a| a.reasons);
+            let chances = reasons.filter(|r| r.text.contains("Win chance"));
+            chances.map(|r| r.points).collect::<Vec<_>>()
+        };
+        assert!(!chances(4).is_empty() && chances(4).iter().all(|p| *p == 0));
+        assert!(chances(20).iter().any(|p| *p > 0));
     }
 
     #[test]

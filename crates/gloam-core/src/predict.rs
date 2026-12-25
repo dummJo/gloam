@@ -60,6 +60,9 @@ fn board(catalog: &Catalog, side: &Lineup) -> Vec<f32> {
     out
 }
 
+/// Below this many matches the percentages are only a rough guess.
+const SURE: usize = 20;
+
 /// A trained predictor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Model {
@@ -78,6 +81,12 @@ pub struct Model {
 }
 
 impl Model {
+    /// Number of matches while that is too few to rely on.
+    #[must_use]
+    pub fn rough(&self) -> Option<usize> {
+        (self.matches < SURE).then_some(self.matches)
+    }
+
     /// The model belongs to this game data.
     #[must_use]
     pub fn fits(&self, catalog: &Catalog) -> bool {

@@ -95,8 +95,9 @@ fn run(data: Option<PathBuf>, gpu: Option<usize>, port: u16) -> Result<()> {
         shared.learn(store, gpu, move || again());
         thread::spawn(move || {
             listener.run(|text| {
-                shared.receive(text);
-                repaint();
+                if shared.receive(text) {
+                    repaint();
+                }
             });
         });
     })?;
@@ -178,14 +179,18 @@ fn train_now(data: Option<PathBuf>, gpu: Option<usize>) -> Result<()> {
     let store = Store::open(folder(data)?)?;
     let gpu = Gpu::open(gpu)?;
     println!("Training on {}", gpu.card().name);
-    match train(&gpu, &Catalog::shipped()?, &store.matches(MOST)?)? {
+    let saved = store.matches(MOST, None)?;
+    if saved.damaged > 0 {
+        println!("{} damaged lines skipped", saved.damaged);
+    }
+    match train(&gpu, &Catalog::shipped()?, &saved.matches)? {
         Outcome::TooFew { matches } => {
             println!("{matches} matches recorded; training starts at {NEEDED}.");
         }
         Outcome::NoBetter { right, simple } => {
             store.save(None)?;
             println!(
-                "Not used: right in {:.1}% of unseen fights, the price rule in {:.1}%.",
+                "Not used, not clearly better: right in {:.1}% of unseen fights, the price rule in {:.1}%.",
                 right * 100.0,
                 simple * 100.0
             );
