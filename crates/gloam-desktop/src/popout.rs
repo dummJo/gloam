@@ -233,7 +233,7 @@ pub fn open(
 fn connect(games: &[PathBuf], port: u16) -> Result<String, String> {
     if games.is_empty() {
         return Err(
-            "Underlords not found. Run in Terminal: gloam setup --game \"Underlords folder\""
+            "Underlords not found. Open a terminal in the folder of gloam.exe and run: .\\gloam setup --game \"Underlords folder\""
                 .into(),
         );
     }

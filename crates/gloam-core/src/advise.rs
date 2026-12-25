@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::board::{Cell, Spot, plan};
 use crate::catalog::{Catalog, Hero, Item, Only, Role, Style, Wants};
-use crate::feed::{Player, Position, Private, ShopUnit, Unit};
+use crate::feed::{ItemSlot, Player, Position, Private, ShopUnit, Unit};
 use crate::predict::Model;
 use crate::state::{Lineup, Match, Phase};
 
@@ -211,15 +211,18 @@ pub fn advise(
     let ready = table.ready(field.as_ref());
     let later = Table::new(catalog, game, &ready, mine, strategy, model);
     let buys = later.buy();
-    let combines = mine.shop_units.iter().any(|c| {
-        c.gold_cost <= me.gold
-            && (c.will_combine_two_stars
-                || c.will_combine_three_stars
-                || later.completes(c.unit_id).is_some())
-    });
+    // Rerolling throws the shop away, so anything worth buying goes first. With little health every card gets a point.
+    let least = i32::from(table.danger);
+    let wanted = buys.iter().any(|b| b.score() > least)
+        || mine.shop_units.iter().any(|c| {
+            c.gold_cost <= me.gold
+                && (c.will_combine_two_stars
+                    || c.will_combine_three_stars
+                    || later.completes(c.unit_id).is_some())
+        });
     cards.extend(buys);
     cards.extend(table.level());
-    cards.extend(table.reroll(combines));
+    cards.extend(table.reroll(wanted));
     cards.extend(table.save());
     Table::finish(cards)
 }
@@ -491,6 +494,12 @@ impl<'a> Table<'a> {
         Some((100.0 * sum / foes.len() as f32).round() as i32)
     }
 
+    /// Paying this still leaves the most interest.
+    fn spare(&self, cost: i32) -> bool {
+        let rules = &self.catalog.rules;
+        self.me.gold - cost >= rules.interest_step * rules.interest_max
+    }
+
     fn spending(&self, cost: i32) -> Option<Reason> {
         let rules = &self.catalog.rules;
         let lost = rules.interest(self.me.gold) - rules.interest(self.me.gold - cost);
@@ -690,7 +699,9 @@ impl<'a> Table<'a> {
         } else {
             reasons.push(reason(-3, "No hero ready for it yet"));
         }
-        if buys > 2 {
+        if self.spare(cost) {
+            reasons.push(reason(2, "Extra gold gives no more interest"));
+        } else if buys > 2 {
             reasons.push(reason(
                 -(buys - 2) * 2,
                 format!("Costly: {missing} XP to go"),
@@ -703,7 +714,7 @@ impl<'a> Table<'a> {
         })
     }
 
-    fn reroll(&self, combines: bool) -> Option<Advice> {
+    fn reroll(&self, wanted: bool) -> Option<Advice> {
         let rules = &self.catalog.rules;
         let cost = self.mine.reroll_cost.unwrap_or(rules.reroll).max(0);
         if cost > self.me.gold {
@@ -715,7 +726,7 @@ impl<'a> Table<'a> {
             .into_iter()
             .filter(|h| {
                 let copies = self.me.copies(*h);
-                copies == 2 || (6..9).contains(&copies)
+                copies == 2 || copies == 8
             })
             .filter_map(|h| Some(self.hero(h)?.name.clone()))
             .collect();
@@ -729,7 +740,10 @@ impl<'a> Table<'a> {
         }
         if cost == 0 {
             reasons.push(reason(6, "Free"));
-        } else if self.me.gold - cost >= rules.interest_step * rules.interest_max {
+        } else if self.spare(cost)
+            && !(self.army() > self.me.board_unit_limit && self.me.next_level_xp > 0)
+        {
+            // With a hero waiting for a place, the extra gold is for the next level.
             reasons.push(reason(2, "Extra gold gives no more interest"));
         } else if self.danger {
             reasons.push(reason(
@@ -737,7 +751,7 @@ impl<'a> Table<'a> {
                 format!("Only {} HP left: look for power", self.me.health),
             ));
         }
-        if combines {
+        if wanted {
             reasons.push(reason(-6, "Buy the good card first"));
         }
         reasons.push(reason(-1, "Depends on luck"));
@@ -932,27 +946,47 @@ impl<'a> Table<'a> {
         Some(out)
     }
 
-    /// Best carrier without an item.
+    fn slot(&self, unit: &Unit) -> Option<&ItemSlot> {
+        let mut slots = self.me.item_slots.iter();
+        slots.find(|s| s.assigned_unit_entindex == Some(unit.entindex))
+    }
+
+    fn carries(&self, unit: &Unit) -> bool {
+        self.slot(unit).is_some()
+    }
+
+    /// Item that this hero carries, if it is a known one.
+    fn held(&self, unit: &Unit) -> Option<&Item> {
+        self.catalog.items.get(&self.slot(unit)?.item_id)
+    }
+
+    /// Best carrier without an item, else one whose item is of a lower tier. Heroes in `given` get no second one.
     fn carrier<'u>(
         &self,
         item: &Item,
         board: &[&'u Unit],
-        taken: &BTreeSet<i64>,
+        given: &BTreeSet<i64>,
     ) -> Option<(&'u Unit, Vec<Reason>)> {
-        board
+        let sum = |why: &[Reason]| why.iter().map(|r| r.points).sum::<i32>();
+        let fits: Vec<_> = board
             .iter()
-            .copied()
-            .filter(|u| !taken.contains(&u.entindex))
-            .filter_map(|u| Some((u, self.suits(item, u)?)))
-            .max_by_key(|(_, why)| why.iter().map(|r| r.points).sum::<i32>())
-    }
-
-    fn carriers(&self) -> BTreeSet<i64> {
-        self.me
-            .item_slots
-            .iter()
-            .filter_map(|s| s.assigned_unit_entindex)
-            .collect()
+            .filter(|u| !given.contains(&u.entindex))
+            .filter_map(|u| Some((*u, self.suits(item, u)?)))
+            .collect();
+        let free = fits.iter().filter(|(u, _)| !self.carries(u));
+        if let Some(best) = free.max_by_key(|(_, why)| sum(why)) {
+            return Some(best.clone());
+        }
+        // Only a higher tier, so that two items never take turns.
+        fits.into_iter()
+            .filter(|(_, why)| sum(why) > 0)
+            .filter_map(|(u, mut why)| {
+                let old = self.held(u)?;
+                why.push(reason(1, format!("Better than {}", old.name)));
+                (old.tier < item.tier).then_some((u, why, old.tier))
+            })
+            .max_by_key(|(_, why, tier)| (sum(why), Reverse(*tier)))
+            .map(|(u, why, _)| (u, why))
     }
 
     /// Items for the heroes that will fight. Items of heroes who sit out are free to move.
@@ -962,7 +996,14 @@ impl<'a> Table<'a> {
             mine.find(|u| u.entindex == entindex)
                 .filter(|_| board.iter().all(|u| u.entindex != entindex))
         };
-        let mut taken = self.carriers();
+        // A hero who is still on the bench gets its item once it is in: until then a copy of the same name on the board
+        // would be mistaken for it.
+        let here: Vec<_> = board
+            .iter()
+            .copied()
+            .filter(|u| u.position.y >= 0)
+            .collect();
+        let mut given = BTreeSet::new();
         let mut free: Vec<_> = self
             .me
             .item_slots
@@ -978,7 +1019,7 @@ impl<'a> Table<'a> {
         free.sort_by_key(|(item, _)| Reverse(item.tier));
         let mut out = Vec::new();
         for (item, owner) in free {
-            let Some((unit, mut reasons)) = self.carrier(item, board, &taken) else {
+            let Some((unit, mut reasons)) = self.carrier(item, &here, &given) else {
                 continue;
             };
             reasons.extend(item.against.and_then(|s| self.threat(s)));
@@ -991,7 +1032,7 @@ impl<'a> Table<'a> {
             if sum <= 0 {
                 reasons.push(reason(1 - sum, "Nobody uses it yet"));
             }
-            taken.insert(unit.entindex);
+            given.insert(unit.entindex);
             out.push(Advice {
                 action: Action::Equip(item.id, unit.unit_id),
                 reasons,
@@ -1070,7 +1111,7 @@ impl<'a> Table<'a> {
             .filter_map(|c| self.catalog.items.get(&c.item_id))
             .map(|item| {
                 let mut reasons = vec![reason(item.tier * 2, format!("Tier {} item", item.tier))];
-                if let Some((unit, why)) = self.carrier(item, &board, &self.carriers()) {
+                if let Some((unit, why)) = self.carrier(item, &board, &BTreeSet::new()) {
                     let points = why.iter().map(|r| r.points).sum::<i32>();
                     reasons.push(reason(
                         points,
@@ -1103,7 +1144,9 @@ impl<'a> Table<'a> {
         let mut units: Vec<_> = self.me.board().collect();
         if let Some(i) = old.and_then(|o| {
             let same = units.iter().enumerate().filter(|(_, u)| u.unit_id == o);
-            same.min_by_key(|(_, u)| u.stars()).map(|(i, _)| i)
+            // Of two equal ones, the one with the weaker item leaves.
+            same.min_by_key(|(_, u)| (u.stars(), self.held(u).map_or(0, |i| i.tier)))
+                .map(|(i, _)| i)
         }) {
             units.remove(i);
         }
@@ -1247,7 +1290,7 @@ mod tests {
         // The hero from the bench is part of the plan, and the mage leaves the front.
         assert!(spots.iter().any(|s| s.hero == 4 && s.from.is_none()));
         assert!(spots.iter().any(|s| s.hero == 13 && s.to.1 <= 1));
-        assert!(find(&cards, |a| matches!(a, Action::Equip(10103, 4 | 20 | 81))).is_some());
+        assert!(find(&cards, |a| matches!(a, Action::Equip(10103, 20 | 81))).is_some());
         assert!(cards.is_sorted_by_key(|a| Reverse(a.score())));
         assert!(cards.iter().all(|a| !a.reasons.is_empty()));
     }
@@ -1502,6 +1545,229 @@ mod tests {
         let bench = [4, 4, 9, 9, 31, 31, 2].map(|id| (id, 1));
         assert!(!promised(&bench));
         assert!(promised(&bench[..6]));
+    }
+
+    #[test]
+    fn a_reroll_does_not_throw_away_a_wanted_card() {
+        let reroll = |card: i64, copies: &[(i64, u32)], health: i32| {
+            let mut payload = sample::fight();
+            let board = [(81, 3), (13, 3), (27, 3), (5, 3), (125, 3)];
+            army(&mut payload, &board, copies);
+            me(&mut payload).health = health;
+            let mut shown = mine(&mut payload).shop_units[1].clone();
+            (shown.unit_id, shown.gold_cost) = (card, 1);
+            mine(&mut payload).shop_units = vec![shown];
+            let cards = cards(&payload, Strategy::Upgrades);
+            find(&cards, |a| *a == Action::Reroll).cloned()
+        };
+        let blocked = |a: Option<Advice>| {
+            a.is_none_or(|a| a.reasons.iter().any(|r| r.text.contains("good card first")))
+        };
+        // The seventh copy of Slardar, while two copies of Tusk would make the reroll look good.
+        let bench = [(20, 2), (20, 2), (4, 1), (4, 1)];
+        assert!(blocked(reroll(20, &bench, 90)));
+        // A hero who helps nothing but gets the point for low health.
+        let catalog = Catalog::shipped().unwrap();
+        let useless: Vec<_> = catalog
+            .heroes
+            .keys()
+            .filter(|id| !blocked(reroll(**id, &bench, 90)))
+            .collect();
+        assert_ne!(useless, Vec::<&i64>::new());
+        for id in useless {
+            assert!(!blocked(reroll(*id, &bench, 10)), "{}", catalog.hero(*id));
+        }
+        // Lich would only sit on the bench, also when every card gets a point for low health.
+        assert!(!blocked(reroll(52, &bench, 90)));
+        assert!(!blocked(reroll(52, &bench, 10)));
+    }
+
+    #[test]
+    fn close_to_a_star_means_one_card() {
+        let close = |bench: &[(i64, u32)]| {
+            let mut payload = sample::fight();
+            army(&mut payload, &[(81, 1)], bench);
+            mine(&mut payload).shop_units.clear();
+            let cards = cards(&payload, Strategy::Upgrades);
+            let mut reasons = cards.iter().flat_map(|a| &a.reasons);
+            reasons.any(|r| r.text.contains("Close to a new star"))
+        };
+        assert!(close(&[(20, 1), (20, 1)]));
+        assert!(!close(&[(20, 2), (20, 2)]));
+        assert!(!close(&[(20, 2), (20, 2), (20, 1)]));
+        assert!(close(&[(20, 2), (20, 2), (20, 1), (20, 1)]));
+    }
+
+    #[test]
+    fn savings_above_the_most_interest_go_into_a_level() {
+        let mut payload = sample::fight();
+        let board = [(81, 1), (13, 1), (27, 1), (5, 1), (125, 1)];
+        army(&mut payload, &board, &[(20, 1), (4, 1)]);
+        mine(&mut payload).shop_units.clear();
+        let me = me(&mut payload);
+        (me.gold, me.xp, me.next_level_xp) = (50, 0, 20);
+        let first = |p: &Payload| {
+            cards(p, Strategy::Economy)
+                .first()
+                .map(|a| a.action.clone())
+        };
+        assert_eq!(first(&payload), Some(Action::BuyXp(20)));
+        let level = cards(&payload, Strategy::Economy).swap_remove(0);
+        assert!(
+            level
+                .reasons
+                .iter()
+                .any(|r| r.points == 2 && r.text.starts_with("Extra gold"))
+        );
+        assert!(level.reasons.iter().all(|r| r.points >= 0), "{level:?}");
+        // Not at the cost of interest.
+        super::tests::me(&mut payload).gold = 39;
+        assert_ne!(first(&payload), Some(Action::BuyXp(20)));
+    }
+
+    #[test]
+    fn following_the_tips_comes_to_an_end() {
+        let catalog = Catalog::shipped().unwrap();
+        let heroes: Vec<_> = catalog.heroes.keys().copied().collect();
+        let items: Vec<_> = catalog.items.keys().copied().collect();
+        let mut seed = 7_u64;
+        let mut roll = |sides: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695);
+            usize::try_from((seed >> 33) % sides as u64).unwrap()
+        };
+        for state in 0..150 {
+            let mut payload = sample::shop();
+            mine(&mut payload).shop_units.clear();
+            // Few kinds of heroes, so that copies are common.
+            let kinds = [(); 6].map(|()| heroes[roll(heroes.len())]);
+            let mut some = |n: usize| -> Vec<(i64, u32)> {
+                (0..n)
+                    .map(|_| {
+                        (
+                            kinds[roll(6)],
+                            1 + u32::from(roll(3) == 0) + u32::from(roll(9) == 0),
+                        )
+                    })
+                    .collect()
+            };
+            let (on, off) = (some(1 + state % 6), some(state % 8));
+            army(&mut payload, &on, &off);
+            let me = me(&mut payload);
+            (me.gold, me.board_unit_limit) = (0, 6);
+            let units: Vec<_> = me.units.iter().map(|u| u.entindex).collect();
+            me.item_slots = (0..5)
+                .map(|_| ItemSlot {
+                    item_id: items[roll(items.len())],
+                    assigned_unit_entindex: units.get(roll(units.len() * 2)).copied(),
+                })
+                .collect();
+            let me = super::tests::me;
+            let mut steps = 0;
+            loop {
+                let next = cards(&payload, Strategy::ALL[state % 4])
+                    .into_iter()
+                    .find(|a| {
+                        matches!(
+                            a.action,
+                            Action::Field(_) | Action::Swap(..) | Action::Equip(..)
+                        )
+                    });
+                let Some(next) = next else { break };
+                steps += 1;
+                assert!(steps < 40, "state {state} never settles: {next:?}");
+                follow(me(&mut payload), &next, &catalog);
+            }
+        }
+    }
+
+    /// Do what a tip about the own heroes says.
+    fn follow(me: &mut Player, tip: &Advice, catalog: &Catalog) {
+        let find = |me: &Player, id: i64, bench: bool, best: bool| {
+            let units = me.units.iter().enumerate();
+            let there = units.filter(|(_, u)| u.unit_id == id && (u.position.y < 0) == bench);
+            let stars = |(_, u): &(usize, &Unit)| if best { u.rank } else { 9 - u.rank };
+            there.max_by_key(stars).unwrap().0
+        };
+        match tip.action {
+            Action::Field(new) => {
+                let new = find(me, new, true, true);
+                me.units[new].position.y = 0;
+            }
+            Action::Swap(new, old) => {
+                let (new, old) = (find(me, new, true, true), find(me, old, false, false));
+                me.units[new].position.y = 0;
+                me.units[old].position.y = -1;
+            }
+            Action::Equip(item, hero) => {
+                // Of two copies, the one without an item or with the weaker one; the tip names the old item.
+                let holds = |u: &&Unit| {
+                    let mut slots = me.item_slots.iter();
+                    let slot = slots.find(|s| s.assigned_unit_entindex == Some(u.entindex));
+                    slot.map_or(0, |s| catalog.items[&s.item_id].tier)
+                };
+                let on_board = |u: &&Unit| u.unit_id == hero && u.position.y >= 0;
+                let to = me.units.iter().filter(on_board).min_by_key(holds);
+                let to = to.unwrap().entindex;
+                let fights = |e: Option<i64>| me.board().any(|u| Some(u.entindex) == e);
+                // One that nobody on the board carries, else the one of the hero that the tip names.
+                let named = |e: Option<i64>| {
+                    let owner = me.units.iter().find(|u| Some(u.entindex) == e);
+                    owner.is_some_and(|u| {
+                        let text = format!("{} sits out", catalog.hero(u.unit_id));
+                        tip.reasons.iter().any(|r| r.text.starts_with(&text))
+                    })
+                };
+                let slots = me.item_slots.iter().enumerate();
+                let (from, _) = slots
+                    .filter(|(_, s)| s.item_id == item)
+                    .min_by_key(|(_, s)| {
+                        let e = s.assigned_unit_entindex;
+                        (!named(e), fights(e))
+                    })
+                    .unwrap();
+                for slot in &mut me.item_slots {
+                    if slot.assigned_unit_entindex == Some(to) {
+                        slot.assigned_unit_entindex = None;
+                    }
+                }
+                me.item_slots[from].assigned_unit_entindex = Some(to);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_better_item_replaces_a_weaker_one() {
+        let catalog = Catalog::shipped().unwrap();
+        let of = |tier: i32| {
+            let mut items = catalog.items.values();
+            let any = |i: &&Item| i.tier == tier && i.wants == Wants::Any && i.only.is_none();
+            let fits = |i: &&Item| i.tier == tier && i.wants == Wants::Front && i.only.is_none();
+            items
+                .clone()
+                .find(any)
+                .or_else(|| items.find(fits))
+                .unwrap()
+                .id
+        };
+        let given = |new: u32, old: u32| {
+            let mut payload = sample::shop();
+            army(&mut payload, &[(20, 2)], &[]);
+            mine(&mut payload).shop_units.clear();
+            let slot = |item_id, assigned_unit_entindex| ItemSlot {
+                item_id,
+                assigned_unit_entindex,
+            };
+            me(&mut payload).item_slots = vec![slot(new, None), slot(old, Some(1))];
+            let cards = cards(&payload, Strategy::Balanced);
+            find(&cards, |a| matches!(a, Action::Equip(..))).map(|a| a.action.clone())
+        };
+        let (strong, weak) = (of(4), of(1));
+        assert_eq!(given(strong, weak), Some(Action::Equip(strong, 20)));
+        assert_eq!(given(weak, strong), None);
+        assert_eq!(given(weak, weak), None);
     }
 
     #[test]

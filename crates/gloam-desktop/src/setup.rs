@@ -28,11 +28,41 @@ pub fn find() -> Vec<PathBuf> {
     for name in ["ProgramFiles(x86)", "ProgramFiles"] {
         steam.extend(std::env::var_os(name).map(|p| PathBuf::from(p).join("Steam")));
     }
+    #[cfg(windows)]
+    steam.extend(registered());
     steam.extend(std::env::home_dir().map(|h| h.join(".local/share/Steam")));
-    let mut found: Vec<_> = steam.iter().flat_map(|s| games(s)).collect();
-    found.sort();
-    found.dedup();
+    once(steam.iter().flat_map(|s| games(s)).collect())
+}
+
+/// One entry per folder, however its path is written: Steam lists its own folder again, often in other letter case.
+fn once(mut found: Vec<PathBuf>) -> Vec<PathBuf> {
+    let real = |p: &PathBuf| fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+    found.sort_by_key(real);
+    found.dedup_by_key(|p| real(p));
     found
+}
+
+/// Folder that Steam has written to the registry, for a Steam outside of Program Files.
+#[cfg(windows)]
+fn registered() -> Option<PathBuf> {
+    // By its full path, because Windows looks for programs next to gloam.exe first.
+    let tool = PathBuf::from(std::env::var_os("SystemRoot")?).join(r"System32\reg.exe");
+    let answer = std::process::Command::new(tool)
+        .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
+        .output()
+        .ok()?;
+    value(&String::from_utf8_lossy(&answer.stdout))
+}
+
+/// Folder in the answer of `reg query`, like `    SteamPath    REG_SZ    d:/steam`.
+#[cfg(any(windows, test))]
+fn value(answer: &str) -> Option<PathBuf> {
+    let path = answer
+        .lines()
+        .find_map(|l| l.split_once("REG_SZ"))?
+        .1
+        .trim();
+    (!path.is_empty()).then(|| path.into())
 }
 
 /// Game folders in a Steam folder and the libraries it lists.
@@ -117,6 +147,25 @@ mod tests {
         assert_eq!(remove(game).unwrap(), Some(path));
         assert_eq!(remove(game).unwrap(), None);
         assert!(folder.join("gamestate_integration_other.cfg").is_file());
+    }
+
+    #[test]
+    fn the_answer_of_the_registry_is_read() {
+        let answer = "\r\nHKEY_CURRENT_USER\\Software\\Valve\\Steam\r\n    SteamPath    REG_SZ    d:/my games/steam\r\n\r\n";
+        assert_eq!(value(answer), Some("d:/my games/steam".into()));
+        assert_eq!(value("ERROR: not found"), None);
+        assert_eq!(value("    SteamPath    REG_SZ    \r\n"), None);
+    }
+
+    #[test]
+    fn a_folder_with_two_spellings_is_one_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        let found = once(vec![a.clone(), b.clone(), b.join("../a"), a.clone()]);
+        assert_eq!(found.len(), 2);
+        assert!(found.contains(&b));
     }
 
     #[test]
