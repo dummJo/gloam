@@ -1,0 +1,1456 @@
+# Facts about Dota Underlords: names, costs, alliance steps, attack range, and what each AI opponent likes to buy.
+# Sources and the date of the game build: docs/GAME-DATA.md. `wants`, `against` and `style` are gloam's own judgement.
+
+build = "543 (2021-12-07)"
+
+[rules]
+reroll = 2
+xp = 5
+xp_gold = 5
+interest_step = 10
+interest_max = 3
+bench = 8
+
+[[alliances]]
+id = 2
+name = "Demon"
+steps = [1]
+
+[[alliances]]
+id = 3
+name = "Dragon"
+steps = [2]
+
+[[alliances]]
+id = 8
+name = "Human"
+steps = [2, 4, 6]
+
+[[alliances]]
+id = 9
+name = "Scaled"
+steps = [2, 4]
+
+[[alliances]]
+id = 12
+name = "Troll"
+steps = [2, 4]
+style = "physical"
+
+[[alliances]]
+id = 13
+name = "Heartless"
+steps = [2, 4, 6]
+
+[[alliances]]
+id = 15
+name = "Assassin"
+steps = [3, 6]
+style = "physical"
+
+[[alliances]]
+id = 18
+name = "Hunter"
+steps = [3, 6]
+style = "physical"
+
+[[alliances]]
+id = 19
+name = "Knight"
+steps = [2, 4, 6]
+
+[[alliances]]
+id = 20
+name = "Mage"
+steps = [3, 6]
+style = "magic"
+
+[[alliances]]
+id = 24
+name = "Warrior"
+steps = [3, 6]
+style = "physical"
+
+[[alliances]]
+id = 34
+name = "Brawny"
+steps = [2, 4]
+style = "physical"
+
+[[alliances]]
+id = 35
+name = "Savage"
+steps = [2, 4, 6]
+style = "physical"
+
+[[alliances]]
+id = 39
+name = "Summoner"
+steps = [2, 4]
+
+[[alliances]]
+id = 40
+name = "Spirit"
+steps = [3]
+
+[[alliances]]
+id = 42
+name = "Fallen"
+steps = [3, 6]
+
+[[alliances]]
+id = 44
+name = "Shaman"
+steps = [2, 4, 6]
+style = "physical"
+
+[[alliances]]
+id = 45
+name = "Swordsman"
+steps = [3, 6]
+style = "physical"
+
+[[alliances]]
+id = 47
+name = "Rogue"
+steps = [2, 4]
+style = "physical"
+
+[[alliances]]
+id = 48
+name = "Poisoner"
+steps = [3]
+style = "magic"
+
+[[alliances]]
+id = 49
+name = "Magus"
+steps = [1]
+style = "magic"
+
+[[alliances]]
+id = 50
+name = "Champion"
+steps = [1]
+
+[[alliances]]
+id = 52
+name = "Brute"
+steps = [2, 4]
+
+[[alliances]]
+id = 53
+name = "Healer"
+steps = [2, 4]
+
+[[alliances]]
+id = 54
+name = "Vigilant"
+steps = [2, 4]
+
+[[alliances]]
+id = 55
+name = "Void"
+steps = [3]
+
+[[heroes]]
+id = 1
+name = "Axe"
+cost = 5
+range = 1
+alliances = [34, 52]
+
+[[heroes]]
+id = 2
+name = "Enchantress"
+cost = 1
+range = 2
+alliances = [44, 53]
+
+[[heroes]]
+id = 4
+name = "Tusk"
+cost = 1
+range = 1
+alliances = [35, 24]
+
+[[heroes]]
+id = 5
+name = "Drow Ranger"
+cost = 1
+range = 4
+alliances = [13, 54, 18]
+
+[[heroes]]
+id = 6
+name = "Bounty Hunter"
+cost = 1
+range = 1
+alliances = [47, 15]
+
+[[heroes]]
+id = 8
+name = "Shadow Shaman"
+cost = 3
+range = 3
+alliances = [12, 39]
+
+[[heroes]]
+id = 9
+name = "Batrider"
+cost = 1
+range = 3
+alliances = [12, 19]
+
+[[heroes]]
+id = 11
+name = "Anti-Mage"
+cost = 1
+range = 1
+alliances = [47, 18]
+
+[[heroes]]
+id = 13
+name = "Crystal Maiden"
+cost = 1
+range = 4
+alliances = [8, 20]
+
+[[heroes]]
+id = 14
+name = "Beastmaster"
+cost = 3
+range = 1
+alliances = [34, 18, 44]
+
+[[heroes]]
+id = 15
+name = "Juggernaut"
+cost = 2
+range = 1
+alliances = [34, 45]
+
+[[heroes]]
+id = 17
+name = "Queen of Pain"
+cost = 2
+range = 3
+alliances = [2, 15, 48]
+
+[[heroes]]
+id = 18
+name = "Puck"
+cost = 3
+range = 3
+alliances = [3, 20]
+
+[[heroes]]
+id = 20
+name = "Slardar"
+cost = 1
+range = 1
+alliances = [9, 24]
+
+[[heroes]]
+id = 21
+name = "Chaos Knight"
+cost = 2
+range = 1
+alliances = [2, 19]
+
+[[heroes]]
+id = 22
+name = "Treant Protector"
+cost = 3
+range = 1
+alliances = [44, 53]
+
+[[heroes]]
+id = 24
+name = "Luna"
+cost = 2
+range = 3
+alliances = [54, 19]
+
+[[heroes]]
+id = 25
+name = "Nature's Prophet"
+cost = 2
+range = 3
+alliances = [44, 39]
+
+[[heroes]]
+id = 26
+name = "Lycan"
+cost = 3
+range = 1
+alliances = [8, 35, 39]
+
+[[heroes]]
+id = 27
+name = "Venomancer"
+cost = 1
+range = 3
+alliances = [9, 39, 48]
+
+[[heroes]]
+id = 28
+name = "Omniknight"
+cost = 3
+range = 1
+alliances = [8, 19, 53]
+
+[[heroes]]
+id = 30
+name = "Windranger"
+cost = 2
+range = 4
+alliances = [54, 18]
+
+[[heroes]]
+id = 31
+name = "Phantom Assassin"
+cost = 1
+range = 1
+alliances = [15, 45]
+
+[[heroes]]
+id = 32
+name = "Abaddon"
+cost = 3
+range = 1
+alliances = [42, 19]
+
+[[heroes]]
+id = 34
+name = "Slark"
+cost = 3
+range = 1
+alliances = [9, 15]
+
+[[heroes]]
+id = 36
+name = "Terrorblade"
+cost = 3
+range = 1
+alliances = [2, 18, 42]
+
+[[heroes]]
+id = 37
+name = "Viper"
+cost = 4
+range = 3
+alliances = [3, 48]
+
+[[heroes]]
+id = 39
+name = "Lina"
+cost = 4
+range = 4
+alliances = [8, 20]
+
+[[heroes]]
+id = 40
+name = "Doom"
+cost = 4
+range = 1
+alliances = [2, 52]
+
+[[heroes]]
+id = 41
+name = "Kunkka"
+cost = 2
+range = 1
+alliances = [8, 24, 45]
+
+[[heroes]]
+id = 42
+name = "Troll Warlord"
+cost = 5
+range = 3
+alliances = [12, 24]
+
+[[heroes]]
+id = 43
+name = "Keeper of the Light"
+cost = 5
+range = 4
+alliances = [8, 20]
+
+[[heroes]]
+id = 45
+name = "Templar Assassin"
+cost = 4
+range = 3
+alliances = [54, 55, 15]
+
+[[heroes]]
+id = 46
+name = "Alchemist"
+cost = 3
+range = 1
+alliances = [52, 47, 48]
+
+[[heroes]]
+id = 48
+name = "Medusa"
+cost = 5
+range = 3
+alliances = [9, 18]
+
+[[heroes]]
+id = 49
+name = "Dragon Knight"
+cost = 5
+range = 1
+alliances = [8, 3, 19]
+
+[[heroes]]
+id = 50
+name = "Lone Druid"
+cost = 4
+range = 3
+alliances = [35, 44, 39]
+
+[[heroes]]
+id = 52
+name = "Lich"
+cost = 1
+range = 3
+alliances = [42, 20]
+
+[[heroes]]
+id = 53
+name = "Tidehunter"
+cost = 4
+range = 1
+alliances = [9, 24]
+
+[[heroes]]
+id = 81
+name = "Pudge"
+cost = 2
+range = 1
+alliances = [13, 24]
+
+[[heroes]]
+id = 86
+name = "Mirana"
+cost = 4
+range = 4
+alliances = [54, 18]
+
+[[heroes]]
+id = 96
+name = "Faceless Void"
+cost = 5
+range = 1
+alliances = [55, 15]
+
+[[heroes]]
+id = 97
+name = "Legion Commander"
+cost = 2
+range = 1
+alliances = [8, 50]
+
+[[heroes]]
+id = 109
+name = "Bristleback"
+cost = 2
+range = 1
+alliances = [34, 35]
+
+[[heroes]]
+id = 110
+name = "Sven"
+cost = 4
+range = 1
+alliances = [47, 19, 45]
+
+[[heroes]]
+id = 111
+name = "Magnus"
+cost = 1
+range = 1
+alliances = [35, 44]
+
+[[heroes]]
+id = 112
+name = "Dazzle"
+cost = 1
+range = 3
+alliances = [12, 53, 48]
+
+[[heroes]]
+id = 113
+name = "Shadow Demon"
+cost = 1
+range = 3
+alliances = [13, 2]
+
+[[heroes]]
+id = 114
+name = "Lifestealer"
+cost = 3
+range = 1
+alliances = [13, 52]
+
+[[heroes]]
+id = 121
+name = "Storm Spirit"
+cost = 2
+range = 3
+alliances = [20, 40]
+
+[[heroes]]
+id = 122
+name = "Ember Spirit"
+cost = 3
+range = 1
+alliances = [15, 45, 40]
+
+[[heroes]]
+id = 123
+name = "Earth Spirit"
+cost = 2
+range = 1
+alliances = [24, 40]
+
+[[heroes]]
+id = 124
+name = "Void Spirit"
+cost = 4
+range = 1
+alliances = [55, 40]
+
+[[heroes]]
+id = 125
+name = "Snapfire"
+cost = 1
+range = 2
+alliances = [34, 3]
+
+[[heroes]]
+id = 130
+name = "Death Prophet"
+cost = 4
+range = 3
+alliances = [42, 13]
+
+[[heroes]]
+id = 131
+name = "Vengeful Spirit"
+cost = 1
+range = 2
+alliances = [42, 13]
+
+[[heroes]]
+id = 132
+name = "Meepo"
+cost = 2
+range = 1
+alliances = [47, 39]
+
+[[heroes]]
+id = 133
+name = "Spirit Breaker"
+cost = 2
+range = 1
+alliances = [35, 52]
+
+[[heroes]]
+id = 134
+name = "Spectre"
+cost = 3
+range = 1
+alliances = [55, 2]
+
+[[heroes]]
+id = 135
+name = "Pangolier"
+cost = 4
+range = 1
+alliances = [35, 45]
+
+[[heroes]]
+id = 136
+name = "Rubick"
+cost = 4
+range = 2
+alliances = [20, 49]
+
+[[heroes]]
+id = 137
+name = "Wraith King"
+cost = 5
+range = 1
+alliances = [42, 45]
+
+[[items]]
+id = 10100
+name = "Claymore"
+tier = 1
+wants = "attack"
+
+[[items]]
+id = 10101
+name = "Void Stone"
+tier = 1
+wants = "ability"
+
+[[items]]
+id = 10102
+name = "Vitality Booster"
+tier = 1
+wants = "front"
+
+[[items]]
+id = 10103
+name = "Chainmail"
+tier = 1
+wants = "front"
+against = "physical"
+
+[[items]]
+id = 10104
+name = "Gloves of Haste"
+tier = 1
+wants = "attack"
+
+[[items]]
+id = 10105
+name = "Headdress"
+tier = 1
+wants = "any"
+
+[[items]]
+id = 10106
+name = "Morbid Mask"
+tier = 1
+wants = "attack"
+
+[[items]]
+id = 10107
+name = "Hood of Defiance"
+tier = 1
+wants = "front"
+against = "magic"
+
+[[items]]
+id = 10108
+name = "Kaya"
+tier = 1
+wants = "ability"
+
+[[items]]
+id = 10109
+name = "Talisman of Evasion"
+tier = 1
+wants = "front"
+against = "physical"
+
+[[items]]
+id = 10111
+name = "Hand of Midas"
+tier = 3
+wants = "attack"
+
+[[items]]
+id = 10112
+name = "Vanguard"
+tier = 2
+wants = "front"
+against = "physical"
+
+[[items]]
+id = 10113
+name = "Crystalys"
+tier = 2
+wants = "attack"
+
+[[items]]
+id = 10114
+name = "Desolator"
+tier = 2
+wants = "attack"
+
+[[items]]
+id = 10115
+name = "Arcane Boots"
+tier = 2
+wants = "any"
+
+[[items]]
+id = 10116
+name = "Stonehall Pike"
+tier = 2
+wants = "attack"
+
+[[items]]
+id = 10117
+name = "Stonehall Cloak"
+tier = 2
+wants = "front"
+
+[[items]]
+id = 10118
+name = "Blink Dagger"
+tier = 2
+wants = "any"
+
+[[items]]
+id = 10119
+name = "Orb of Venom"
+tier = 2
+wants = "any"
+
+[[items]]
+id = 10120
+name = "Force Staff"
+tier = 2
+wants = "any"
+
+[[items]]
+id = 10121
+name = "Maelstrom"
+tier = 3
+wants = "attack"
+
+[[items]]
+id = 10122
+name = "Mask of Madness"
+tier = 3
+wants = "attack"
+
+[[items]]
+id = 10123
+name = "Mekansm"
+tier = 4
+wants = "any"
+
+[[items]]
+id = 10124
+name = "Blade Mail"
+tier = 2
+wants = "front"
+against = "physical"
+
+[[items]]
+id = 10125
+name = "Skull Basher"
+tier = 3
+wants = "attack"
+
+[[items]]
+id = 10126
+name = "Eul's Scepter"
+tier = 3
+wants = "ability"
+
+[[items]]
+id = 10127
+name = "Silver Edge"
+tier = 3
+wants = "attack"
+
+[[items]]
+id = 10140
+name = "Vladmir's Offering"
+tier = 5
+wants = "any"
+
+[[items]]
+id = 10141
+name = "Ogre Cap"
+tier = 1
+wants = "attack"
+
+[[items]]
+id = 10142
+name = "Battle Fury"
+tier = 3
+wants = "attack"
+only = "melee"
+
+[[items]]
+id = 10143
+name = "Black King Bar"
+tier = 4
+wants = "attack"
+against = "magic"
+
+[[items]]
+id = 10144
+name = "Diffusal Blade"
+tier = 4
+wants = "attack"
+
+[[items]]
+id = 10145
+name = "Moon Shard"
+tier = 4
+wants = "attack"
+
+[[items]]
+id = 10146
+name = "Scythe of Vyse"
+tier = 4
+wants = "ability"
+
+[[items]]
+id = 10147
+name = "Eye of Skadi"
+tier = 4
+wants = "attack"
+
+[[items]]
+id = 10148
+name = "Dagon"
+tier = 4
+wants = "attack"
+
+[[items]]
+id = 10149
+name = "Aeon Disk"
+tier = 3
+wants = "front"
+
+[[items]]
+id = 10150
+name = "Refresher Orb"
+tier = 4
+wants = "ability"
+
+[[items]]
+id = 10151
+name = "Pipe of Insight"
+tier = 3
+wants = "any"
+against = "magic"
+
+[[items]]
+id = 10155
+name = "Satanic"
+tier = 5
+wants = "attack"
+
+[[items]]
+id = 10156
+name = "Radiance"
+tier = 5
+wants = "any"
+
+[[items]]
+id = 10157
+name = "Divine Rapier"
+tier = 5
+wants = "attack"
+
+[[items]]
+id = 10158
+name = "Shiva's Guard"
+tier = 5
+wants = "any"
+against = "physical"
+
+[[items]]
+id = 10159
+name = "Bloodthorn"
+tier = 5
+wants = "attack"
+
+[[items]]
+id = 10160
+name = "Butterfly"
+tier = 4
+wants = "attack"
+against = "physical"
+
+[[items]]
+id = 10161
+name = "Heart of Tarrasque"
+tier = 5
+wants = "front"
+
+[[items]]
+id = 10162
+name = "Octarine Essence"
+tier = 3
+wants = "ability"
+
+[[items]]
+id = 10163
+name = "Horn of the Alpha"
+tier = 5
+wants = "any"
+
+[[items]]
+id = 10164
+name = "Vesture of the Tyrant"
+tier = 5
+wants = "any"
+
+[[items]]
+id = 10165
+name = "Aegis of the Immortal"
+tier = 5
+wants = "attack"
+
+[[items]]
+id = 10166
+name = "Healing Ward"
+tier = 4
+wants = "none"
+
+[[items]]
+id = 10167
+name = "Barricade"
+tier = 2
+wants = "none"
+
+[[items]]
+id = 10168
+name = "Tombstone"
+tier = 5
+wants = "none"
+
+[[items]]
+id = 10169
+name = "Target Buddy"
+tier = 2
+wants = "none"
+
+[[items]]
+id = 10170
+name = "Crown of Antlers"
+tier = 3
+wants = "attack"
+alliance = 18
+
+[[items]]
+id = 10171
+name = "Ristul Circlet"
+tier = 3
+wants = "attack"
+alliance = 2
+
+[[items]]
+id = 10172
+name = "Leg Breaker's Fedora"
+tier = 3
+wants = "attack"
+alliance = 52
+
+[[items]]
+id = 10173
+name = "Mantle of the Flayed Twins"
+tier = 2
+wants = "attack"
+
+[[items]]
+id = 10174
+name = "Dragon Lance"
+tier = 2
+wants = "attack"
+only = "ranged"
+
+[[items]]
+id = 10175
+name = "Kaden's Blade"
+tier = 4
+wants = "attack"
+
+[[items]]
+id = 10176
+name = "Armlet of Mordiggian"
+tier = 2
+wants = "attack"
+
+[[items]]
+id = 10177
+name = "Mango Tree"
+tier = 3
+wants = "none"
+
+[[items]]
+id = 10178
+name = "Quelling Blade"
+tier = 2
+wants = "attack"
+
+[[items]]
+id = 10200
+name = "Headdress"
+tier = 1
+wants = "any"
+
+[[items]]
+id = 10201
+name = "Hood of Defiance"
+tier = 1
+wants = "front"
+against = "magic"
+
+[[items]]
+id = 10202
+name = "Vitality Booster"
+tier = 1
+wants = "front"
+
+[[items]]
+id = 10203
+name = "Paladin Sword"
+tier = 2
+wants = "attack"
+
+[[items]]
+id = 10204
+name = "Orb of Venom"
+tier = 2
+wants = "any"
+alliance = 48
+
+[[items]]
+id = 10205
+name = "Barricade"
+tier = 2
+wants = "none"
+
+[[items]]
+id = 10206
+name = "Heaven's Halberd"
+tier = 2
+wants = "any"
+against = "physical"
+
+[[items]]
+id = 10207
+name = "Necronomicon"
+tier = 3
+wants = "any"
+
+[[items]]
+id = 10208
+name = "Pirate Hat"
+tier = 3
+wants = "any"
+alliance = 45
+
+[[items]]
+id = 10209
+name = "Craggy Coat"
+tier = 3
+wants = "front"
+
+[[items]]
+id = 10210
+name = "Witless Shako"
+tier = 3
+wants = "front"
+
+[[items]]
+id = 10211
+name = "Maelstrom"
+tier = 4
+wants = "attack"
+
+[[items]]
+id = 10212
+name = "Monkey King Bar"
+tier = 4
+wants = "attack"
+
+[[bots]]
+id = "#DAC_BotName_01"
+name = "Cavil Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_02"
+name = "Athena Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_03"
+name = "Simon Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_04"
+name = "Gina Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_05"
+name = "Saul Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_06"
+name = "Anders Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_07"
+name = "Ellen Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_08"
+name = "Tyrol Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_09"
+name = "Norton Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_10"
+name = "Miguel Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_11"
+name = "Amadou Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_12"
+name = "Grace Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_13"
+name = "Ahmed Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_14"
+name = "Rebecca Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_15"
+name = "Sylvie Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_16"
+name = "Belinda Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_17"
+name = "Martine Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_18"
+name = "Tristal Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_19"
+name = "Tristoph Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_20"
+name = "Helena Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_21"
+name = "Yoko Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_22"
+name = "Pierce Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_23"
+name = "Piotr Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_24"
+name = "Jia Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_30"
+name = "Ludmilla Bot"
+likes = [49, 28, 110, 32, 46, 6, 21, 9]
+
+[[bots]]
+id = "#DAC_BotName_31"
+name = "Jamelle Bot"
+likes = [49, 110, 28, 21, 32, 9, 37, 42, 112, 8]
+
+[[bots]]
+id = "#DAC_BotName_32"
+name = "DeRay Bot"
+likes = [42, 41, 81, 20, 110, 9, 15, 114, 1, 123]
+
+[[bots]]
+id = "#DAC_BotName_33"
+name = "Alicia Bot"
+likes = [109, 50, 2, 26, 48, 22, 4, 27, 14, 20, 5, 1]
+
+[[bots]]
+id = "#DAC_BotName_34"
+name = "Ricardo Bot"
+likes = [110, 49, 28, 21, 9, 32, 42, 112, 8]
+
+[[bots]]
+id = "#DAC_BotName_35"
+name = "Juanita Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_36"
+name = "Alfredo Bot"
+likes = [42, 50, 22, 114, 46, 40, 8, 27]
+
+[[bots]]
+id = "#DAC_BotName_37"
+name = "LaToya Bot"
+likes = [42, 41, 81, 20, 27, 15, 123, 8]
+
+[[bots]]
+id = "#DAC_BotName_38"
+name = "Markus Bot"
+likes = [48, 110, 27, 109, 36, 26, 14, 4, 34, 20]
+
+[[bots]]
+id = "#DAC_BotName_39"
+name = "Jess Bot"
+likes = [43, 13, 52, 121, 110, 49]
+
+[[bots]]
+id = "#DAC_BotName_40"
+name = "Shanae Bot"
+likes = [46, 52, 43, 13, 6]
+
+[[bots]]
+id = "#DAC_BotName_41"
+name = "Gwendoline Bot"
+likes = [48, 109, 15, 14, 1, 41, 40, 26, 20, 97, 27]
+
+[[bots]]
+id = "#DAC_BotName_42"
+name = "Mia Bot"
+likes = [52, 41, 81, 20, 43, 13, 110]
+
+[[bots]]
+id = "#DAC_BotName_43"
+name = "Teal Bot"
+likes = [41, 81, 42, 52, 5, 113, 114, 28, 32]
+
+[[bots]]
+id = "#DAC_BotName_44"
+name = "Nguyen Bot"
+likes = [50, 48, 2, 109, 26, 27, 20, 4]
+
+[[bots]]
+id = "#DAC_BotName_45"
+name = "Akira Bot"
+likes = [42, 9, 8, 20, 110, 32, 81, 28, 112, 41]
+
+[[bots]]
+id = "#DAC_BotName_46"
+name = "Chi Bot"
+likes = [48, 40, 14, 22, 42, 9, 8, 112, 5]
+
+[[bots]]
+id = "#DAC_BotName_47"
+name = "Vladimir Bot"
+likes = [109, 50, 26, 41, 2, 27, 4]
+
+[[bots]]
+id = "#DAC_BotName_48"
+name = "Agnieszka Bot"
+likes = [46, 52, 114, 32, 113]
+
+[[bots]]
+id = "#DAC_BotName_49"
+name = "Amina Bot"
+likes = [37, 27, 46, 125]
+
+[[bots]]
+id = "#DAC_BotName_50"
+name = "Declan Bot"
+likes = [96, 34, 37, 122, 17, 6, 46]
+
+[[bots]]
+id = "#DAC_BotName_51"
+name = "Callandra Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_52"
+name = "Karl Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_53"
+name = "Brendan Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_54"
+name = "Emily Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_55"
+name = "Hera Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_56"
+name = "Kat Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_57"
+name = "Chloe Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_58"
+name = "Nicholas Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_59"
+name = "Rimbaud Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_60"
+name = "Trish Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_61"
+name = "Zhang Bot"
+likes = [109, 14, 15, 1, 114, 97, 81, 113]
+
+[[bots]]
+id = "#DAC_BotName_62"
+name = "Martha Bot"
+likes = [52, 110, 49, 43, 28, 13, 97, 32, 21, 9]
+
+[[bots]]
+id = "#DAC_BotName_63"
+name = "Charles Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_64"
+name = "Luiza Bot"
+likes = [52, 50, 22, 40, 114, 32, 81, 113]
+
+[[bots]]
+id = "#DAC_BotName_65"
+name = "Kwame Bot"
+likes = [48, 36, 26, 81, 20, 41, 5, 14]
+
+[[bots]]
+id = "#DAC_BotName_66"
+name = "Delphine Bot"
+likes = [42, 96, 112, 9, 8]
+
+[[bots]]
+id = "#DAC_BotName_67"
+name = "Atticus Bot"
+likes = [42, 110, 49, 37, 28, 32, 21, 112, 9, 2]
+
+[[bots]]
+id = "#DAC_BotName_68"
+name = "Ambrose Bot"
+likes = [97, 14, 15, 1, 109, 26, 50, 2]
+
+[[bots]]
+id = "#DAC_BotName_69"
+name = "Tammy Bot"
+likes = [52, 49, 43, 41, 121, 13, 32]
+
+[[bots]]
+id = "#DAC_BotName_70"
+name = "Dale Bot"
+likes = [109, 50, 40, 22, 114, 14, 1, 15, 2]
+
+[[bots]]
+id = "#DAC_BotName_71"
+name = "Indira Bot"
+likes = [96, 34, 40, 114, 1, 17, 37, 122, 6]
+
+[[bots]]
+id = "#DAC_BotName_72"
+name = "Fred Bot"
+likes = [50, 26, 109, 27, 4, 42, 2]
+
+[[bots]]
+id = "#DAC_BotName_73"
+name = "Ramon Bot"
+likes = [52, 124, 43, 41, 123, 121, 122, 81, 20, 13]
+
+[[bots]]
+id = "#DAC_BotName_74"
+name = "Pontus Bot"
+likes = [96, 124, 41, 123, 122, 34, 81, 37, 17, 121]
+
+[[bots]]
+id = "#DAC_BotName_75"
+name = "Kawhi Bot"
+likes = [42, 124, 41, 123, 15, 122, 121, 81, 20, 112]
+
+[[bots]]
+id = "#DAC_BotName_76"
+name = "Garza Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_77"
+name = "Extra7 Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_78"
+name = "Extra8 Bot"
+likes = []
+
+[[bots]]
+id = "#DAC_BotName_79"
+name = "Extra9 Bot"
+likes = []
+
+[[underlords]]
+id = 1
+name = "Anessix"
+role = "support"
+builds = [{ name = "Damage Support", heals = false }, { name = "Healing Support", heals = true }]
+
+[[underlords]]
+id = 2
+name = "Jull"
+role = "front"
+builds = [{ name = "Aggressive Tank", heals = false }, { name = "Healing Tank", heals = true }]
+
+[[underlords]]
+id = 3
+name = "Enno"
+role = "back"
+builds = [{ name = "Healin' N' Stealin'!", heals = true }, { name = "Rabid Furball", heals = false }]
+
+[[underlords]]
+id = 4
+name = "Hobgen"
+role = "back"
+builds = [{ name = "High Damage Dealer", heals = false }, { name = "Support Damage Dealer", heals = false }]

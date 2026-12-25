@@ -7,3 +7,7 @@
 !.env.example
 .idea/
 .vscode/
+
+# Recordings, labels and models: game art and possibly account names.
+/data/
+/runs/
