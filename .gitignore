@@ -1,0 +1,9 @@
+/target
+/dist-out/
+*.pdb
+*.dSYM/
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
