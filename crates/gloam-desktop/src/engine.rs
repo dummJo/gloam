@@ -38,7 +38,7 @@ impl Engine {
     pub fn new(catalog: Catalog) -> Arc<Self> {
         Arc::new(Self {
             coach: Mutex::new(Coach::new(catalog)),
-            learning: Mutex::new("Latihan mati".into()),
+            learning: Mutex::new("Training is off".into()),
             problem: Mutex::new(None),
             lessons: Mutex::new((None, None)),
         })
@@ -55,7 +55,7 @@ impl Engine {
     ) {
         let (sender, lessons) = channel();
         lock(&self.lessons).1 = Some(sender);
-        *lock(&self.learning) = "Latihan: menyiapkan GPU".into();
+        *lock(&self.learning) = "Training: starting the GPU".into();
         let engine = Arc::clone(self);
         thread::spawn(move || engine.study(&store, gpu, &lessons, &ready));
     }
@@ -69,7 +69,7 @@ impl Engine {
     ) {
         match store.model() {
             Ok(model) => self.coach().learn(model),
-            Err(e) => self.note(format!("Model lama tidak terbaca: {e}")),
+            Err(e) => self.note(format!("Cannot read the old model: {e}")),
         }
         let gpu = Gpu::open(gpu);
         let catalog = self.coach().catalog().clone();
@@ -77,8 +77,8 @@ impl Engine {
             let text = match &gpu {
                 Ok(gpu) => self
                     .retrain(store, gpu, &catalog)
-                    .unwrap_or_else(|e| format!("Latihan gagal: {e}")),
-                Err(e) => format!("Latihan mati: {e}"),
+                    .unwrap_or_else(|e| format!("Training failed: {e}")),
+                Err(e) => format!("Training is off: {e}"),
             };
             self.note(text);
             ready();
@@ -86,7 +86,7 @@ impl Engine {
             let Ok(first) = lessons.recv() else { return };
             for (number, fights) in std::iter::once(first).chain(lessons.try_iter()) {
                 if let Err(e) = store.add(number, &fights) {
-                    *lock(&self.problem) = Some(format!("Rekaman tidak tersimpan: {e}"));
+                    *lock(&self.problem) = Some(format!("Cannot save the match: {e}"));
                 }
             }
         }
@@ -102,13 +102,13 @@ impl Engine {
         let card = &gpu.card().name;
         Ok(match outcome {
             Outcome::TooFew { matches } => {
-                format!("Latihan: {matches} dari {NEEDED} match terkumpul ({card})")
+                format!("Training: {matches} of {NEEDED} matches saved ({card})")
             }
             Outcome::NoBetter { right, simple } => {
                 store.save(None)?;
                 self.coach().learn(None);
                 format!(
-                    "Latihan: belum lebih baik dari tebakan harga ({:.0}% banding {:.0}%), jadi belum dipakai",
+                    "Training: not better than a price guess yet ({:.0}% vs {:.0}%), so not used",
                     right * 100.0,
                     simple * 100.0
                 )
@@ -116,7 +116,7 @@ impl Engine {
             Outcome::Better(model) => {
                 store.save(Some(&model))?;
                 let text = format!(
-                    "Latihan: {} match, benar {:.0}% (tebakan harga {:.0}%), {card}",
+                    "Training: {} matches, right {:.0}% (price guess {:.0}%), {card}",
                     model.matches,
                     model.right * 100.0,
                     model.simple * 100.0

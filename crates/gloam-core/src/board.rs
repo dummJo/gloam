@@ -269,24 +269,18 @@ impl Planner<'_> {
                 .iter()
                 .zip(cells)
                 .filter(|(p, c)| p.from != Some(**c) && want(p, **c))
-                .map(|(p, c)| format!("{} ke {}", p.hero.name, name(*c)))
+                .map(|(p, c)| format!("{} to {}", p.hero.name, name(*c)))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
         let mut out = Vec::new();
         for (text, list) in [
+            ("hold the front", moved(&|p, c| p.hero.melee() && c.1 >= 2)),
             (
-                "menahan di depan",
-                moved(&|p, c| p.hero.melee() && c.1 >= 2),
-            ),
-            (
-                "menyerang aman dari belakang",
+                "safe in the back",
                 moved(&|p, c| !p.hero.melee() && c.1 < 2),
             ),
-            (
-                "mengisi sisa tempat",
-                moved(&|p, c| p.hero.melee() == (c.1 < 2)),
-            ),
+            ("fill the gaps", moved(&|p, c| p.hero.melee() == (c.1 < 2))),
         ] {
             if !list.is_empty() {
                 out.push(format!("{list}: {text}"));
@@ -298,11 +292,11 @@ impl Planner<'_> {
         let knights = self.pieces.iter().zip(cells).filter(|(p, _)| p.knight);
         let knights: Vec<_> = knights.map(|(_, c)| *c).collect();
         if knights.iter().any(|a| knights.iter().any(|b| near(*a, *b))) {
-            out.push("Knight berdampingan, tambah tahan damage".into());
+            out.push("Knights side by side take less damage".into());
         }
         match self.danger {
-            Danger::Assassins => out.push("Lawan punya Assassin: baris belakang dirapatkan".into()),
-            Danger::Areas => out.push("Lawan banyak sihir area: jangan bergerombol".into()),
+            Danger::Assassins => out.push("They have Assassins: keep the back row close".into()),
+            Danger::Areas => out.push("They have much magic: spread out".into()),
             Danger::Plain => {}
         }
         out

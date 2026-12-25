@@ -1,18 +1,18 @@
-# Asal data game
+# Where the game data comes from
 
-Semua angka ada di `crates/gloam-core/data/underlords.toml`, untuk build 543 (7 Desember 2021).
+All numbers are in `crates/gloam-core/data/underlords.toml`, for build 543 (7 December 2021).
 
-| Data | Sumber |
+| Data | Source |
 | --- | --- |
-| Hero, aliansi, item, harga, ekonomi, Underlord, bot | `SteamDatabase/GameTracking-Underlords`, commit 5243942 |
-| Nama dan arti kolom GSI | `johannes-t-e/dota-underlords_game-state-interface`, commit ed98e94 |
+| Heroes, alliances, items, prices, economy, Underlords, bots | `SteamDatabase/GameTracking-Underlords`, commit 5243942 |
+| Names and meaning of the state fields | `johannes-t-e/dota-underlords_game-state-interface`, commit ed98e94 |
 
-Repo kedua tidak punya lisensi. Hanya fakta tentang format yang dipakai; tidak ada kode yang disalin.
+The second repository has no license. Only facts about the format were used; no code was copied.
 
-## Penilaian gloam sendiri, bukan data game
+## gloam's own judgement, not game data
 
-- `wants`, `against` dan `style` pada item dan hero, serta `role` pada Underlord.
-- Semua bobot di `advise.rs` dan `board.rs`. Itu aturan praktis, belum diukur di game asli.
-- Ikon di `crates/gloam-desktop/data/icons.toml`: gambar orisinal, bukan aset Valve.
+- `wants`, `against` and `style` of items and heroes, and `role` of the Underlords.
+- All weights in `advise.rs` and `board.rs`. They are rules of thumb, not measured in the real game.
+- The icons in `crates/gloam-desktop/data/icons.toml`: original drawings, not Valve artwork.
 
-Kalau game diperbarui, sesuaikan data dan nomor `build`. Model dari build lain tidak dipakai.
+When the game is updated, update the data and the `build`. A model from another build is not used.

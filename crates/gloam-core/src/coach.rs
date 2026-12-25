@@ -134,33 +134,31 @@ impl Coach {
         let me = match self.game.gate() {
             Gate::Waiting { seen: 0 } => {
                 return quiet(
-                    "Menunggu Underlords",
-                    "Buka gamenya dan mulai match lawan bot.".into(),
+                    "Waiting for Underlords",
+                    "Open the game and start a match against bots.".into(),
                 );
             }
             Gate::Waiting { seen } => {
                 return quiet(
-                    "Mengenali lawan",
-                    format!(
-                        "{seen} dari 8 pemain terbaca. Saran muncul kalau semua lawan pasti bot."
-                    ),
+                    "Checking the players",
+                    format!("{seen} of 8 players seen. Tips start once all others are bots."),
                 );
             }
             Gate::Refused => {
                 return quiet(
-                    "Ada orang lain di match ini",
-                    "gloam hanya membantu lawan bot. Selamat main sendiri dulu.".into(),
+                    "Real players in this match",
+                    "gloam only helps against bots. Have fun on your own.".into(),
                 );
             }
             Gate::Open { me } => me,
         };
         let Some(player) = self.game.player(me) else {
-            return quiet("Mengenali lawan", String::new());
+            return quiet("Checking the players", String::new());
         };
         if player.final_place != 0 {
             return quiet(
-                &format!("Selesai di posisi {}", player.final_place),
-                "Mulai match lawan bot lagi kapan saja.".into(),
+                &format!("Finished in place {}", player.final_place),
+                "Start a new match against bots any time.".into(),
             );
         }
         let mut foes: Vec<_> = self

@@ -46,10 +46,10 @@ impl Strategy {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Self::Balanced => "Seimbang",
-            Self::Economy => "Ekonomi",
+            Self::Balanced => "Balanced",
+            Self::Economy => "Economy",
             Self::Tempo => "Tempo",
-            Self::Upgrades => "Upgrade",
+            Self::Upgrades => "Upgrades",
         }
     }
 
@@ -57,10 +57,10 @@ impl Strategy {
     #[must_use]
     pub fn about(self) -> &'static str {
         match self {
-            Self::Balanced => "Sedikit dari semuanya.",
-            Self::Economy => "Jaga bunga gold, belanja belakangan.",
-            Self::Tempo => "Kuat dan naik level secepatnya.",
-            Self::Upgrades => "Kejar bintang dari hero yang sudah ada.",
+            Self::Balanced => "A bit of everything.",
+            Self::Economy => "Save gold now, spend later.",
+            Self::Tempo => "Get strong and level up fast.",
+            Self::Upgrades => "Get more stars on your heroes.",
         }
     }
 
@@ -139,18 +139,18 @@ impl Advice {
                 || format!("Underlord #{id}"),
                 |u| {
                     let build = u.builds.get(*build).map_or("", |b| b.name.as_str());
-                    format!("Pilih {}: {build}", u.name)
+                    format!("Pick {}: {build}", u.name)
                 },
             ),
-            Action::Take(item) => format!("Ambil {}", catalog.item(*item)),
-            Action::Buy(place, id) => format!("Beli {} (shop {place})", hero(id)),
-            Action::BuyXp(gold) => format!("Naik level, {gold} gold"),
+            Action::Take(item) => format!("Take {}", catalog.item(*item)),
+            Action::Buy(place, id) => format!("Buy {} (shop {place})", hero(id)),
+            Action::BuyXp(gold) => format!("Level up, {gold} gold"),
             Action::Reroll => "Reroll shop".into(),
-            Action::Save => "Simpan gold".into(),
-            Action::Field(id) => format!("Turunkan {}", hero(id)),
-            Action::Swap(new, old) => format!("{} gantikan {}", hero(new), hero(old)),
+            Action::Save => "Save your gold".into(),
+            Action::Field(id) => format!("Put {} on the board", hero(id)),
+            Action::Swap(new, old) => format!("Swap in {} for {}", hero(new), hero(old)),
             Action::Equip(item, id) => format!("{} ke {}", catalog.item(*item), hero(id)),
-            Action::Place(_) => "Atur posisi".into(),
+            Action::Place(_) => "Move your heroes".into(),
         }
     }
 }
@@ -387,17 +387,17 @@ impl<'a> Table<'a> {
             if alliance.level(b) > alliance.level(a) {
                 out.push(reason(
                     5 * weight / 10,
-                    format!("Aliansi {} aktif di {b} hero", alliance.name),
+                    format!("{} alliance active with {b} heroes", alliance.name),
                 ));
             } else if alliance.level(b) < alliance.level(a) {
                 out.push(reason(
                     -5 * weight / 10,
-                    format!("Aliansi {} turun, sisa {b} hero", alliance.name),
+                    format!("{} alliance gets weaker ({b} left)", alliance.name),
                 ));
             } else if b > a && b > 1 && alliance.steps.contains(&(b + 1)) {
                 out.push(reason(
                     weight / 10,
-                    format!("Aliansi {} kurang 1 hero lagi", alliance.name),
+                    format!("{} alliance needs 1 more hero", alliance.name),
                 ));
             }
         }
@@ -419,7 +419,7 @@ impl<'a> Table<'a> {
         (points != 0).then(|| {
             reason(
                 points,
-                format!("Peluang menang {before}% jadi {after}% (hasil latihan)"),
+                format!("Win chance {before}% to {after}% (from training)"),
             )
         })
     }
@@ -456,7 +456,7 @@ impl<'a> Table<'a> {
         (lost > 0 && self.weights.saving > 0).then(|| {
             reason(
                 -(lost * 2 * self.weights.saving / 10).max(1),
-                format!("Bunga berkurang {lost} gold"),
+                format!("You lose {lost} gold of interest"),
             )
         })
     }
@@ -505,20 +505,20 @@ impl<'a> Table<'a> {
         let owned = self.me.copies(hero.id);
         let copies = self.weights.copies;
         if card.will_combine_three_stars {
-            out.push(reason(copies * 14 / 10, "Langsung jadi bintang 3"));
+            out.push(reason(copies * 14 / 10, "Makes a 3-star hero"));
         } else if card.will_combine_two_stars {
-            out.push(reason(copies * 8 / 10, "Langsung jadi bintang 2"));
+            out.push(reason(copies * 8 / 10, "Makes a 2-star hero"));
         } else if let Some(cards) = self.completes(hero.id) {
             out.push(reason(
                 copies * 6 / 10,
-                format!("Beli {cards} kartunya sekaligus, jadi bintang 2"),
+                format!("Buy all {cards} cards for a 2-star hero"),
             ));
         } else if owned > 0 {
             let goal = if owned < 3 { 3 } else { 9 };
             if owned < 9 {
                 out.push(reason(
                     copies * 3 / 10,
-                    format!("Salinan ke-{} dari {goal}", owned + 1),
+                    format!("Copy {} of {goal}", owned + 1),
                 ));
             }
         }
@@ -530,12 +530,12 @@ impl<'a> Table<'a> {
         }
         let total = i32::try_from(self.me.units.len()).unwrap_or(i32::MAX);
         if total < self.me.board_unit_limit {
-            out.push(reason(4, "Papan belum penuh"));
+            out.push(reason(4, "Your board has room"));
         }
         if self.danger {
             out.push(reason(
                 1,
-                format!("HP tinggal {}: butuh kuat sekarang", self.me.health),
+                format!("Only {} HP left: get strong now", self.me.health),
             ));
         }
         let rivals: Vec<_> = self
@@ -548,7 +548,7 @@ impl<'a> Table<'a> {
             out.push(reason(
                 -(rivals.iter().sum::<i32>() / 3).clamp(1, 3),
                 format!(
-                    "{} lawan memegang {} salinannya",
+                    "Taken by others: {1} copies, {0} players",
                     rivals.len(),
                     rivals.iter().sum::<i32>()
                 ),
@@ -571,16 +571,19 @@ impl<'a> Table<'a> {
         }
         let mut reasons = vec![reason(
             4 * self.weights.level / 10,
-            format!("Level {} memberi tempat 1 hero lagi", self.me.level + 1),
+            format!("Level {} gives room for 1 more hero", self.me.level + 1),
         )];
         let limit = usize::try_from(self.me.board_unit_limit).unwrap_or(0);
         if self.me.units.len() > limit {
-            reasons.push(reason(2, "Sudah ada hero cadangan untuk mengisinya"));
+            reasons.push(reason(2, "You have a hero ready for it"));
         } else {
-            reasons.push(reason(-3, "Belum ada hero cadangan untuk mengisinya"));
+            reasons.push(reason(-3, "No hero ready for it yet"));
         }
         if buys > 2 {
-            reasons.push(reason(-(buys - 2) * 2, format!("Mahal: {missing} XP lagi")));
+            reasons.push(reason(
+                -(buys - 2) * 2,
+                format!("Costly: {missing} XP to go"),
+            ));
         }
         reasons.extend(self.spending(cost));
         Some(Advice {
@@ -610,23 +613,23 @@ impl<'a> Table<'a> {
             let n = i32::try_from(pairs.len()).unwrap_or(1).min(3);
             reasons.push(reason(
                 (n + 1) * self.weights.copies / 10,
-                format!("Hampir naik bintang: {}", pairs.join(", ")),
+                format!("Close to a new star: {}", pairs.join(", ")),
             ));
         }
         if cost == 0 {
-            reasons.push(reason(6, "Gratis"));
+            reasons.push(reason(6, "Free"));
         } else if self.me.gold - cost >= rules.interest_step * rules.interest_max {
-            reasons.push(reason(2, "Gold sisa tidak menambah bunga"));
+            reasons.push(reason(2, "Extra gold gives no more interest"));
         } else if self.danger {
             reasons.push(reason(
                 3,
-                format!("HP tinggal {}: cari kekuatan", self.me.health),
+                format!("Only {} HP left: look for power", self.me.health),
             ));
         }
         if combines {
-            reasons.push(reason(-6, "Beli dulu kartu bagus yang ada"));
+            reasons.push(reason(-6, "Buy the good card first"));
         }
-        reasons.push(reason(-1, "Hasilnya untung-untungan"));
+        reasons.push(reason(-1, "Depends on luck"));
         reasons.extend(self.spending(cost));
         Some(Advice {
             action: Action::Reroll,
@@ -645,13 +648,13 @@ impl<'a> Table<'a> {
         if now > 0 {
             reasons.push(reason(
                 (now * self.weights.saving / 10).max(1),
-                format!("Bunga ronde ini {now} gold"),
+                format!("Interest this round: {now} gold"),
             ));
         }
         if missing <= 5 {
             reasons.push(reason(
                 self.weights.saving / 10,
-                format!("Kurang {missing} gold ke bunga berikutnya"),
+                format!("{missing} gold to the next interest"),
             ));
         }
         (!reasons.is_empty()).then_some(Advice {
@@ -697,20 +700,17 @@ impl<'a> Table<'a> {
     ) -> Advice {
         let mut reasons = Vec::new();
         if free > 0 {
-            reasons.push(reason(
-                8,
-                format!("Masih ada {free} tempat kosong di papan"),
-            ));
+            reasons.push(reason(8, format!("Free places on the board: {free}")));
         }
         let stars = unit.stars();
         if let Some(weak) = out {
             let gain = (self.worth(unit) - self.worth(weak)).min(6);
             reasons.push(reason(
                 gain,
-                format!("Bintang {stars}, lebih kuat dari yang diganti"),
+                format!("{stars}-star, stronger than the old one"),
             ));
         } else if stars > 1 {
-            reasons.push(reason(2, format!("Sudah bintang {stars}")));
+            reasons.push(reason(2, format!("Already {stars}-star")));
         }
         let mut after = on_board.clone();
         if let Some(weak) = out {
@@ -740,10 +740,10 @@ impl<'a> Table<'a> {
     /// Opponents to prepare for: the next one if known, else all.
     fn threat(&self, style: Style) -> Option<Reason> {
         let (heroes, who) = match self.next {
-            Some(next) => (next.board().collect::<Vec<_>>(), "Lawan berikutnya".into()),
+            Some(next) => (next.board().collect::<Vec<_>>(), "The next opponent".into()),
             None => (
                 self.foes.iter().flat_map(|p| p.board()).collect(),
-                format!("{} lawan tersisa", self.foes.len()),
+                format!("The {} opponents left", self.foes.len()),
             ),
         };
         let known: Vec<_> = heroes.iter().filter_map(|u| self.hero(u.unit_id)).collect();
@@ -752,11 +752,11 @@ impl<'a> Table<'a> {
             .filter(|h| self.catalog.deals(h, style))
             .count();
         let kind = match style {
-            Style::Magic => "sihir",
-            Style::Physical => "fisik",
+            Style::Magic => "magic",
+            Style::Physical => "physical",
         };
         (n > 0 && n * 2 >= known.len())
-            .then(|| reason(3, format!("{who} banyak damage {kind} ({n} hero)")))
+            .then(|| reason(3, format!("Much {kind} damage: {who} ({n} heroes)")))
     }
 
     /// How well an item suits a hero; `None` if the hero cannot carry it.
@@ -772,18 +772,18 @@ impl<'a> Table<'a> {
         }
         let mut out = vec![reason(
             (self.worth(unit) / 3).clamp(0, 5),
-            format!("{} bintang {}", hero.name, unit.stars()),
+            format!("{}, {}-star", hero.name, unit.stars()),
         )];
         out.push(match item.wants {
             Wants::Attack if self.catalog.deals(hero, Style::Physical) => {
-                reason(4, "Cocok: damage-nya dari serangan biasa")
+                reason(4, "Good fit: hits hard with normal attacks")
             }
             Wants::Ability if self.catalog.deals(hero, Style::Magic) => {
-                reason(4, "Cocok: kekuatannya di skill")
+                reason(4, "Good fit: strong ability")
             }
-            Wants::Front if hero.melee() => reason(4, "Cocok: berdiri di depan"),
-            Wants::Any => reason(2, "Berguna di hero mana pun"),
-            _ => reason(-2, "Kurang cocok dengan perannya"),
+            Wants::Front if hero.melee() => reason(4, "Good fit: stands in front"),
+            Wants::Any => reason(2, "Good on any hero"),
+            _ => reason(-2, "Not a good fit"),
         });
         if let Some(id) = item.alliance.filter(|a| !hero.alliances.contains(a))
             && let Some(alliance) = self.catalog.alliances.get(&id)
@@ -795,7 +795,7 @@ impl<'a> Table<'a> {
                 .copied()
                 .unwrap_or(0);
             if alliance.level(n + 1) > alliance.level(n) {
-                out.push(reason(5, format!("Aliansi {} aktif", alliance.name)));
+                out.push(reason(5, format!("{} alliance is active", alliance.name)));
             }
         }
         Some(out)
@@ -868,23 +868,21 @@ impl<'a> Table<'a> {
             .filter_map(|o| Some((o, self.catalog.underlords.get(&o.underlord_id)?)))
             .map(|(offer, lord)| {
                 let mut reasons = vec![match lord.role {
-                    Role::Front if front <= back => reason(
-                        5,
-                        format!("Baris depan lo tipis ({front} hero), dia menahan"),
-                    ),
-                    Role::Front => reason(1, format!("Baris depan sudah {front} hero")),
-                    Role::Back if front > back => reason(
-                        5,
-                        format!("Baris depan sudah {front} hero, dia menambah damage"),
-                    ),
-                    Role::Back => reason(1, format!("Butuh baris depan, baru ada {front} hero")),
-                    Role::Support => reason(3, "Membantu susunan apa pun"),
+                    Role::Front if front <= back => {
+                        reason(5, format!("Weak front row (only {front}): takes the hits"))
+                    }
+                    Role::Front => reason(-1, format!("Front row already has {front}")),
+                    Role::Back if front > back => {
+                        reason(5, format!("Strong front row ({front}): adds damage"))
+                    }
+                    Role::Back => reason(-1, format!("You need a front row first (only {front})")),
+                    Role::Support => reason(3, "Helps any team"),
                 }];
                 if lord.builds.get(offer.build_id).is_some_and(|b| b.heals) {
                     reasons.push(if self.me.health <= 2 * DANGER {
-                        reason(3, format!("Penyembuh, HP tinggal {}", self.me.health))
+                        reason(3, format!("Heals, and you have {} HP left", self.me.health))
                     } else {
-                        reason(1, "Penyembuh")
+                        reason(1, "Heals")
                     });
                 }
                 Advice {
@@ -906,22 +904,21 @@ impl<'a> Table<'a> {
             .filter(|c| c.available != Some(false))
             .filter_map(|c| self.catalog.items.get(&c.item_id))
             .map(|item| {
-                let mut reasons =
-                    vec![reason(item.tier * 2, format!("Item tingkat {}", item.tier))];
+                let mut reasons = vec![reason(item.tier * 2, format!("Tier {} item", item.tier))];
                 if let Some((unit, why)) = self.carrier(item, &self.carriers()) {
                     let points = why.iter().map(|r| r.points).sum::<i32>();
                     reasons.push(reason(
                         points,
-                        format!("Pemakai terbaik: {}", self.catalog.hero(unit.unit_id)),
+                        format!("Best on: {}", self.catalog.hero(unit.unit_id)),
                     ));
                 } else if item.wants == Wants::None {
-                    reasons.push(reason(1, "Berdiri sendiri, tidak butuh hero"));
+                    reasons.push(reason(1, "Works without a hero"));
                 } else {
-                    reasons.push(reason(-3, "Belum ada hero yang bisa memakainya"));
+                    reasons.push(reason(-3, "No hero can use it yet"));
                 }
                 reasons.extend(item.against.and_then(|s| self.threat(s)));
                 if have.contains(&item.id) {
-                    reasons.push(reason(-2, "Sudah punya satu"));
+                    reasons.push(reason(-2, "You already have one"));
                 }
                 Advice {
                     action: Action::Take(item.id),
@@ -1123,7 +1120,7 @@ mod tests {
             cards(p, Strategy::Balanced)
                 .iter()
                 .flat_map(|a| &a.reasons)
-                .filter(|r| r.text.contains("2 kartunya sekaligus"))
+                .filter(|r| r.text.contains("all 2 cards"))
                 .count()
         };
         assert_eq!(named(&payload), 2);
@@ -1169,6 +1166,9 @@ mod tests {
         assert_eq!(options.len(), 4);
         // Two in front, two at the back: somebody has to hold the line.
         assert_eq!(options[0].action, Action::Lead(2, 0));
+        // The ones that need a front row say so as a reason against them.
+        let hobgen = find(&options, |a| *a == Action::Lead(4, 0)).unwrap();
+        assert!(hobgen.reasons[0].points < 0);
 
         payload = sample::shop();
         let mut lord = me(&mut payload).units[0].clone();
@@ -1205,7 +1205,7 @@ mod tests {
             cards
                 .iter()
                 .flat_map(|a| &a.reasons)
-                .all(|r| !r.text.contains("Bunga"))
+                .all(|r| !r.text.contains("nterest"))
         );
     }
 

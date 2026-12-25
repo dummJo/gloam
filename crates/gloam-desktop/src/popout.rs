@@ -192,7 +192,7 @@ pub fn open(
     let settings = match file.as_deref().map(Settings::load) {
         Some(Ok(settings)) => settings,
         Some(Err(e)) => {
-            engine.report(format!("Setelan jendela tidak terbaca: {e}"));
+            engine.report(format!("Cannot read the settings: {e}"));
             Settings::default()
         }
         None => Settings::default(),
@@ -233,13 +233,14 @@ pub fn open(
 fn connect(games: &[PathBuf], port: u16) -> Result<String, String> {
     if games.is_empty() {
         return Err(
-            "Underlords tidak ketemu. Jalankan di Terminal: gloam setup --game \"folder Underlords\"".into(),
+            "Underlords not found. Run in Terminal: gloam setup --game \"Underlords folder\""
+                .into(),
         );
     }
     for game in games {
         setup::install(game, port).map_err(|e| e.to_string())?;
     }
-    Ok("Terpasang. Tutup lalu buka lagi Underlords.".into())
+    Ok("Done. Now restart Underlords.".into())
 }
 
 fn level(on_top: bool) -> WindowLevel {
@@ -300,8 +301,7 @@ impl eframe::App for Popout {
                         }
                         if cards.is_empty() {
                             ui.label(
-                                RichText::new("Tidak ada yang mendesak. Nikmati saja.")
-                                    .color(inks.muted),
+                                RichText::new("Nothing to do. Enjoy the game.").color(inks.muted),
                             );
                         }
                         for (i, (title, advice)) in cards.iter().enumerate() {
@@ -328,8 +328,7 @@ impl Popout {
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level(now.on_top)));
         self.engine.coach().strategy = now.strategy();
         if let Some(Err(e)) = self.file.as_deref().map(|f| now.save(f)) {
-            self.engine
-                .report(format!("Setelan jendela tidak tersimpan: {e}"));
+            self.engine.report(format!("Cannot save the settings: {e}"));
         }
         ctx.request_repaint();
     }
@@ -338,12 +337,12 @@ impl Popout {
         ui.horizontal(|ui| {
             ui.label(RichText::new("gloam").heading().color(inks.ink));
             if self.port.is_none() {
-                ui.label(RichText::new("contoh").small().color(inks.bad));
+                ui.label(RichText::new("demo").small().color(inks.bad));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let settings = &mut self.settings;
                 let small = |text| egui::Button::new(RichText::new(text).small());
-                let other = if settings.dark { "Terang" } else { "Gelap" };
+                let other = if settings.dark { "Light" } else { "Dark" };
                 if ui.add(small(other)).clicked() {
                     settings.dark = !settings.dark;
                 }
@@ -357,7 +356,7 @@ impl Popout {
                 } else {
                     inks.ink
                 };
-                let pin = RichText::new("Di atas game").small().color(color);
+                let pin = RichText::new("Always on top").small().color(color);
                 let pin = egui::Button::selectable(settings.on_top, pin).frame_when_inactive(true);
                 if ui.add(pin).clicked() {
                     settings.on_top = !settings.on_top;
@@ -372,11 +371,11 @@ impl Popout {
         let Some(port) = self.port else { return };
         ui.add_space(10.0);
         ui.label(
-            RichText::new("Pertama kali? gloam menambah satu file cfg ke folder Underlords.")
+            RichText::new("First time? gloam adds one cfg file to the Underlords folder.")
                 .small()
                 .color(inks.muted),
         );
-        if ui.button("Hubungkan Underlords").clicked() {
+        if ui.button("Connect Underlords").clicked() {
             self.connected = Some(connect(&setup::find(), port));
         }
         match &self.connected {
@@ -422,7 +421,7 @@ impl Popout {
             return;
         }
         ui.label(
-            RichText::new("Shop: klik hero untuk melihat peluangnya")
+            RichText::new("Shop: click a hero to see your win chance")
                 .small()
                 .color(inks.muted),
         );
@@ -516,7 +515,7 @@ impl Popout {
                 let more = advice.reasons.len() - shown.min(advice.reasons.len());
                 if more > 0 {
                     ui.label(
-                        RichText::new(format!("{more} alasan lagi"))
+                        RichText::new(format!("{more} more"))
                             .small()
                             .color(inks.muted),
                     );
@@ -631,11 +630,11 @@ fn comparison(ui: &mut Ui, inks: &Inks, name: &str, pick: &Pick) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let font = FontId::new(21.0, title_family());
-            let title = format!("Kalau pilih {name}, {} gold", pick.cost);
+            let title = format!("If you buy {name}, {} gold", pick.cost);
             ui.label(RichText::new(title).font(font).color(inks.ink));
             for (who, chance) in [
-                ("Lawan berikutnya", pick.next),
-                ("Rata-rata semua lawan", pick.all),
+                ("Next opponent", pick.next),
+                ("All opponents, average", pick.all),
             ] {
                 if let Some((before, after)) = chance {
                     meter(ui, inks, who, before, after);
@@ -643,27 +642,27 @@ fn comparison(ui: &mut Ui, inks: &Inks, name: &str, pick: &Pick) {
             }
             if pick.next.is_none() && pick.all.is_none() {
                 ui.label(
-                    RichText::new("Persen belum ada: gloam belajar dulu dari beberapa match lo.")
+                    RichText::new("No win chance yet: gloam learns from your first matches.")
                         .color(inks.bad),
                 );
             }
             let place = match (pick.used, pick.cell) {
-                (true, Some(cell)) => format!("Petak terbaik {}", board::name(cell)),
-                _ => "Untuk sekarang duduk di bench, papan belum berubah".into(),
+                (true, Some(cell)) => format!("Best cell: {}", board::name(cell)),
+                _ => "Stays on the bench for now".into(),
             };
             ui.label(RichText::new(place).color(inks.ink));
             let alliances: Vec<_> = pick
                 .alliances
                 .iter()
                 .map(|(name, n, step, active)| {
-                    let on = if *active { " aktif" } else { "" };
+                    let on = if *active { " active" } else { "" };
                     step.map_or_else(
                         || format!("{name} {n}{on}"),
                         |s| format!("{name} {n}/{s}{on}"),
                     )
                 })
                 .collect();
-            let text = format!("Aliansi di papan: {}", alliances.join(", "));
+            let text = format!("Alliances: {}", alliances.join(", "));
             ui.label(RichText::new(text).small().color(inks.muted));
             for reason in &pick.reasons {
                 why(ui, inks, reason);
@@ -678,7 +677,7 @@ fn meter(ui: &mut Ui, inks: &Inks, who: &str, before: i32, after: i32) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(who).small().color(inks.muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let text = format!("{before}% jadi {after}% ({:+})", after - before);
+            let text = format!("{before}% to {after}% ({:+})", after - before);
             ui.label(RichText::new(text).color(color));
         });
     });
@@ -726,8 +725,8 @@ fn standing(ui: &mut Ui, inks: &Inks, me: &Me) {
         ("HP", me.health.to_string()),
         ("Gold", me.gold.to_string()),
         ("Level", me.level.to_string()),
-        ("Papan", format!("{}/{}", me.board.0, me.board.1)),
-        ("M-K", format!("{}-{}", me.score.0, me.score.1)),
+        ("Board", format!("{}/{}", me.board.0, me.board.1)),
+        ("W-L", format!("{}-{}", me.score.0, me.score.1)),
     ];
     ui.columns(values.len(), |columns| {
         for (ui, (name, value)) in columns.iter_mut().zip(values) {
@@ -742,9 +741,9 @@ fn moment(ui: &mut Ui, inks: &Inks, phase: Phase, chance: Option<i32>) {
     ui.add_space(4.0);
     hairline(ui, inks);
     let text = match phase {
-        Phase::Prepare => "Persiapan",
-        Phase::Choose => "Waktunya memilih",
-        Phase::Fight => "Bertarung, shop tetap buka",
+        Phase::Prepare => "Get ready",
+        Phase::Choose => "Time to pick",
+        Phase::Fight => "Fight, shop is open",
     };
     ui.horizontal(|ui| {
         let font = FontId::new(19.0, title_family());
@@ -752,7 +751,7 @@ fn moment(ui: &mut Ui, inks: &Inks, phase: Phase, chance: Option<i32>) {
         if let Some(chance) = chance {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let color = if chance >= 50 { inks.good } else { inks.bad };
-                ui.label(RichText::new(format!("peluang menang {chance}%")).color(color));
+                ui.label(RichText::new(format!("win chance {chance}%")).color(color));
             });
         }
     });
@@ -762,9 +761,9 @@ fn opponents(ui: &mut Ui, inks: &Inks, foes: &[Foe]) {
     ui.add_space(6.0);
     hairline(ui, inks);
     let font = FontId::new(19.0, title_family());
-    ui.label(RichText::new("Lawan").font(font).color(inks.muted));
+    ui.label(RichText::new("Opponents").font(font).color(inks.muted));
     for foe in foes {
-        let next = if foe.next { ", lawan berikutnya" } else { "" };
+        let next = if foe.next { ", next" } else { "" };
         let title = format!("{}  HP {}  Lv {}{next}", foe.name, foe.health, foe.level);
         let color = if foe.next { inks.strand } else { inks.ink };
         egui::CollapsingHeader::new(RichText::new(title).color(color))
@@ -777,17 +776,17 @@ fn opponents(ui: &mut Ui, inks: &Inks, foes: &[Foe]) {
 fn foe_details(ui: &mut Ui, inks: &Inks, foe: &Foe) {
     let heroes = foe.heroes.iter().map(|(name, stars)| {
         if *stars > 1 {
-            format!("{name} ({stars} bintang)")
+            format!("{name} ({stars}-star)")
         } else {
             name.clone()
         }
     });
     let alliances = foe.alliances.iter().map(|(name, n)| format!("{name} {n}"));
     for (name, text) in [
-        ("Papan", heroes.collect::<Vec<_>>().join(", ")),
-        ("Aliansi", alliances.collect::<Vec<_>>().join(", ")),
-        ("Item", foe.items.join(", ")),
-        ("Incaran", foe.wants.join(", ")),
+        ("Board", heroes.collect::<Vec<_>>().join(", ")),
+        ("Alliances", alliances.collect::<Vec<_>>().join(", ")),
+        ("Items", foe.items.join(", ")),
+        ("Wants", foe.wants.join(", ")),
     ] {
         if !text.is_empty() {
             ui.label(
