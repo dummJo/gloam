@@ -19,6 +19,7 @@ use gloam_core::state::Phase;
 use crate::Error;
 use crate::engine::Engine;
 use crate::icons::Icons;
+use crate::screens::{self, Area};
 use crate::settings::{Placement, Settings, ZOOM};
 use crate::setup;
 
@@ -28,6 +29,8 @@ const TITLE: &str = "gloam";
 /// How long the window has to rest before its place is kept, so that a drag does not write the file at every frame.
 const REST: Duration = Duration::from_millis(600);
 const SMALLEST: [f32; 2] = [380.0, 300.0];
+/// How many times the window is moved back onto a screen before gloam gives up and leaves it where it is.
+const MOVES: u8 = 5;
 const RADIUS: CornerRadius = CornerRadius::same(6);
 /// Cards that show their reasons without a click.
 const OPEN: usize = 2;
@@ -179,6 +182,10 @@ struct Popout {
     picked: Option<(usize, i64)>,
     /// Where the window is now, and since when it has been there.
     placed: Option<(Placement, Instant)>,
+    /// The window has been seen to be where the player can reach it. Until then its place is not kept.
+    in_sight: bool,
+    /// How often the window was moved back onto a screen.
+    moves: u8,
     /// Title that the window has now.
     titled: String,
 }
@@ -242,6 +249,8 @@ pub fn open(
                 toggled: BTreeMap::new(),
                 picked: None,
                 placed: None,
+                in_sight: false,
+                moves: 0,
                 titled: TITLE.into(),
             }))
         }),
@@ -337,7 +346,7 @@ fn level(on_top: bool) -> WindowLevel {
 }
 
 impl eframe::App for Popout {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let dark = self.settings.dark;
         let inks = if dark { DARK } else { LIGHT };
         if self.styled != Some(dark) {
@@ -345,6 +354,7 @@ impl eframe::App for Popout {
             self.styled = Some(dark);
         }
         let before = self.settings.clone();
+        self.keep_in_sight(ui.ctx(), frame);
         self.keep_place(ui.ctx());
         let (view, strategy) = {
             let coach = self.engine.coach();
@@ -400,8 +410,11 @@ impl eframe::App for Popout {
     }
 
     fn on_exit(&mut self) {
-        // The place of the window at the moment it is closed, even if it has not rested.
-        let Some((now, _)) = self.placed else { return };
+        // The place of the window at the moment it is closed, even if it has not rested. A place that was never
+        // reachable is not kept.
+        let Some((now, _)) = self.placed.filter(|_| self.in_sight) else {
+            return;
+        };
         if now.plausible().is_some() && self.settings.window != Some(now) {
             self.settings.window = Some(now);
             if let Some(file) = &self.file {
@@ -413,8 +426,59 @@ impl eframe::App for Popout {
 }
 
 impl Popout {
+    /// The place of the last run may be on a screen that is gone, and the system opens a window there all the same.
+    /// Once the window exists, look at the screens: if its title bar is on none of them, move it to the nearest one
+    /// and drop the old place from the settings, so that it is not written back.
+    fn keep_in_sight(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if self.in_sight {
+            return;
+        }
+        let minimized = ctx.input(|i| i.viewport().minimized) == Some(true);
+        let Some(window) = frame.winit_window().filter(|_| !minimized) else {
+            // No window to look at (not on a screen at all), or it is minimized: ask again at the next frame.
+            self.in_sight = frame.winit_window().is_none();
+            return;
+        };
+        let Ok(at) = window.outer_position() else {
+            // A system that does not tell where its windows are (Wayland): nothing can be checked.
+            self.in_sight = true;
+            return;
+        };
+        let size = window.outer_size();
+        let here = Area::new(at.x, at.y, size.width, size.height);
+        let screens: Vec<Area> = window
+            .available_monitors()
+            .map(|m| {
+                let (at, size) = (m.position(), m.size());
+                Area::new(at.x, at.y, size.width, size.height)
+            })
+            .collect();
+        if screens.is_empty() || screens::reachable(here, &screens) {
+            self.in_sight = true;
+            return;
+        }
+        if self.moves >= MOVES {
+            return;
+        }
+        let Some((x, y)) = screens::rescue(here, &screens) else {
+            return;
+        };
+        self.moves += 1;
+        self.settings.window = None;
+        self.placed = None;
+        // The command is in points, and a point is zoomed.
+        let scale = ctx.pixels_per_point();
+        #[allow(clippy::cast_precision_loss)]
+        let to = pos2(x as f32 / scale, y as f32 / scale);
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
+        ctx.request_repaint();
+    }
+
     /// Note where the window is. After it has rested, the place goes into the settings, which keep it.
     fn keep_place(&mut self, ctx: &egui::Context) {
+        if !self.in_sight {
+            return;
+        }
         let info = ctx.input(|i| i.viewport().clone());
         let gone = [info.minimized, info.maximized, info.fullscreen].contains(&Some(true));
         let (Some(outer), Some(inner), false) = (info.outer_rect, info.inner_rect, gone) else {

@@ -6,6 +6,7 @@ pub mod icons;
 pub mod install;
 pub mod listen;
 pub mod popout;
+pub mod screens;
 pub mod settings;
 pub mod setup;
 
