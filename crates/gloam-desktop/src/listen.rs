@@ -3,6 +3,9 @@
 
 use std::io::{self, BufRead as _, BufReader, Read, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::Error;
@@ -14,6 +17,9 @@ const LARGEST_HEAD: u64 = 16 * 1024;
 const LARGEST_BODY: u64 = 8 * 1024 * 1024;
 /// Time for a whole message. The game gives up after five seconds.
 const PATIENCE: Duration = Duration::from_secs(3);
+
+/// Connections served at once. The game needs one; others must not hold it up.
+const MOST: usize = 32;
 
 const FORBIDDEN: &str = "403 Forbidden";
 const NOT_POST: &str = "405 Method Not Allowed";
@@ -48,11 +54,34 @@ impl Listener {
 
     /// Hand every message to `take`, for as long as the program runs. For a message that looks like one of the game but
     /// cannot be used, `take` gets the answer that was given instead.
-    pub fn run(self, mut take: impl FnMut(Result<&[u8], &str>)) {
-        for stream in self.0.incoming() {
-            // A connection that breaks off is the sender's problem; the next message carries the whole state again.
-            let _ = stream.and_then(|s| answer(&s, &mut take));
-        }
+    pub fn run(self, take: impl FnMut(Result<&[u8], &str>) + Send) {
+        let take = Mutex::new(take);
+        let open = AtomicUsize::new(0);
+        let (take, open) = (&take, &open);
+        thread::scope(|scope| {
+            for stream in self.0.incoming() {
+                let Ok(stream) = stream else {
+                    // An error that stays must not keep a processor core busy.
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                };
+                if open.load(Ordering::Relaxed) >= MOST {
+                    continue;
+                }
+                open.fetch_add(1, Ordering::Relaxed);
+                let served = thread::Builder::new().spawn_scoped(scope, move || {
+                    // A connection that breaks off is the sender's problem; the next message carries the whole state
+                    // again.
+                    let _ = answer(&stream, &mut |message: Result<&[u8], &str>| {
+                        take.lock().unwrap_or_else(PoisonError::into_inner)(message);
+                    });
+                    open.fetch_sub(1, Ordering::Relaxed);
+                });
+                if served.is_err() {
+                    open.fetch_sub(1, Ordering::Relaxed);
+                }
+            }
+        });
     }
 }
 
@@ -190,6 +219,19 @@ mod tests {
         assert!(send(to, &page).contains("403"));
         assert!(taken.try_recv().is_err());
     }
+
+    #[test]
+    fn silent_connections_do_not_hold_up_the_game() {
+        let listener = Listener::bind(0).unwrap();
+        let to = listener.address().unwrap();
+        std::thread::spawn(move || listener.run(|_| ()));
+        let _silent: Vec<_> = (0..5).map(|_| TcpStream::connect(to).unwrap()).collect();
+        let start = Instant::now();
+        let post = "POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\nok";
+        assert!(send(to, post).contains("200"));
+        assert!(start.elapsed() < PATIENCE);
+    }
+
     #[test]
     fn a_slow_sender_does_not_hold_up_the_game() {
         let listener = Listener::bind(0).unwrap();

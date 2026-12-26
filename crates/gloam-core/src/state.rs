@@ -219,11 +219,14 @@ impl Match {
             if (player.wins, player.losses) == fight.score {
                 return true;
             }
-            done.push(Fight {
-                ours: std::mem::take(&mut fight.ours),
-                theirs: std::mem::take(&mut fight.theirs),
-                won: player.wins > fight.score.0,
-            });
+            // More than one result at once: messages were missed, and it is not known which one belongs to this fight.
+            if player.wins + player.losses == fight.score.0 + fight.score.1 + 1 {
+                done.push(Fight {
+                    ours: std::mem::take(&mut fight.ours),
+                    theirs: std::mem::take(&mut fight.theirs),
+                    won: player.wins > fight.score.0,
+                });
+            }
             false
         });
     }
@@ -475,6 +478,21 @@ mod tests {
             assert!(m.update(&both).new_match);
             assert_eq!(m.gate(), Gate::Refused);
         }
+    }
+
+    #[test]
+    fn a_fight_whose_result_was_missed_is_not_guessed() {
+        let mut m = open();
+        m.update(&sample::fight());
+        // Two rounds later: who won the first one is not known.
+        let mut later = sample::after_fight();
+        for entry in &mut later.block[0].data {
+            if let Some(p) = &mut entry.public_player_state {
+                let before = m.player(p.player_slot).unwrap();
+                (p.wins, p.losses) = (before.wins + 1, before.losses + 1);
+            }
+        }
+        assert_eq!(m.update(&later).fights, []);
     }
 
     #[test]

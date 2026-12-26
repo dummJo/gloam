@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod coach;
 pub mod feed;
 pub mod predict;
+pub mod review;
 pub mod sample;
 pub mod state;
 

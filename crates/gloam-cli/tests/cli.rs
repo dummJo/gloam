@@ -47,3 +47,32 @@ fn a_taken_port_is_reported() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("already open"));
 }
+
+#[test]
+fn review_reads_the_log_and_leaves_it_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let game = dir.path().to_str().unwrap();
+    let folder = dir.path().join("game/dac");
+    fs::create_dir_all(&folder).unwrap();
+    assert!(!gloam(&["review", "--game", game]).status.success());
+
+    let log = [
+        "----------------- CMsgIndividualPostMatchStats:",
+        "  rounds {",
+        "    victory: 2",
+        "    gold: 9",
+        "  }",
+        "  position: 5",
+        "  match_mode: k_EDACMatchMode_Ranked",
+    ]
+    .map(|l| format!("01/02 03:04:05 [Client] {l}\n"))
+    .concat();
+    fs::write(folder.join("console.log"), &log).unwrap();
+    let out = gloam(&["review", "--game", game]);
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("place 5"), "{text}");
+    assert!(text.contains("Gold not used"), "{text}");
+    assert_eq!(fs::read_to_string(folder.join("console.log")).unwrap(), log);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+}

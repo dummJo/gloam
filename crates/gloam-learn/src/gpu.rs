@@ -1,11 +1,10 @@
 // Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! GPU selection and the matrix product that runs on it.
 
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt as _;
 use wgpu::{BufferUsages, DeviceType};
 
 use crate::Error;
@@ -94,6 +93,14 @@ fn open(adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
     };
     let (device, queue) =
         pollster::block_on(adapter.request_device(&desc)).map_err(|e| Error::Gpu(e.to_string()))?;
+    // Without this, any error of the card or its driver ends the whole program.
+    let problem = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&problem);
+    device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+        seen.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(|| e.to_string());
+    }));
     let module = device.create_shader_module(wgpu::include_wgsl!("product.wgsl"));
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("product"),
@@ -103,12 +110,15 @@ fn open(adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
-    Ok(Gpu {
+    let gpu = Gpu {
         card: card(adapter),
         device,
         queue,
         pipeline,
-    })
+        problem,
+    };
+    gpu.check()?;
+    Ok(gpu)
 }
 
 #[repr(C)]
@@ -127,6 +137,8 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
+    /// First error of the card.
+    problem: Arc<Mutex<Option<String>>>,
 }
 
 impl Gpu {
@@ -154,6 +166,11 @@ impl Gpu {
     #[must_use]
     pub fn card(&self) -> &Card {
         &self.card
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        let problem = self.problem.lock().unwrap_or_else(PoisonError::into_inner);
+        problem.clone().map_or(Ok(()), |e| Err(Error::Gpu(e)))
     }
 
     fn measure(&self) -> Result<Duration, Error> {
@@ -199,29 +216,27 @@ impl Gpu {
             k: int(k)?,
             pad: 0,
         };
-        let input = |contents: &[u8], usage| {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents,
-                    usage,
-                })
-        };
-        let empty = |usage| {
+        let buffer = |size, usage| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
-                size: bytes,
+                size,
                 usage,
                 mapped_at_creation: false,
             })
+        };
+        // Not `create_buffer_init`, which panics when the card is gone.
+        let input = |contents: &[u8], usage| {
+            let filled = buffer(contents.len() as u64, usage | BufferUsages::COPY_DST);
+            self.queue.write_buffer(&filled, 0, contents);
+            filled
         };
         let buffers = [
             input(bytemuck::bytes_of(&size), BufferUsages::UNIFORM),
             input(bytemuck::cast_slice(a), BufferUsages::STORAGE),
             input(bytemuck::cast_slice(b), BufferUsages::STORAGE),
-            empty(BufferUsages::STORAGE | BufferUsages::COPY_SRC),
+            buffer(bytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC),
         ];
-        let back = empty(BufferUsages::MAP_READ | BufferUsages::COPY_DST);
+        let back = buffer(bytes, BufferUsages::MAP_READ | BufferUsages::COPY_DST);
         let entries: Vec<_> = (0..)
             .zip(&buffers)
             .map(|(binding, buffer)| wgpu::BindGroupEntry {
@@ -245,6 +260,7 @@ impl Gpu {
         }
         commands.copy_buffer_to_buffer(&buffers[3], 0, &back, 0, bytes);
         self.queue.submit([commands.finish()]);
+        self.check()?;
         let (send, receive) = mpsc::channel();
         back.map_async(wgpu::MapMode::Read, .., move |done| {
             // The receiver only goes away when this function has already failed.
@@ -316,5 +332,13 @@ mod tests {
         );
         assert!(gpu.product(&a, &b, 7).is_err());
         assert_eq!(gpu.product(&[], &b, k).unwrap(), Vec::<f32>::new());
+    }
+
+    #[test]
+    fn a_card_that_goes_away_is_an_error_and_not_the_end_of_the_program() {
+        let Some(gpu) = any() else { return };
+        gpu.device.destroy();
+        assert!(gpu.product(&[1.0, 2.0], &[3.0, 4.0], 2).is_err());
+        assert!(gpu.product(&[1.0, 2.0], &[3.0, 4.0], 2).is_err());
     }
 }
