@@ -1,40 +1,27 @@
 // Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
-//! Core logic lives here so the CLI stays a thin shell and the logic stays testable.
+//! Match state, the AI-only gate and the recommendations. No GPU, no network and no window.
+//!
+//! The game itself sends its state (Game State Integration). [`feed`] reads it, [`state`] keeps it, [`advise`] turns it
+//! into cards and [`coach`] puts everything together for a window.
+
+pub mod advise;
+pub mod board;
+pub mod catalog;
+pub mod coach;
+pub mod feed;
+pub mod predict;
+pub mod sample;
+pub mod state;
 
 use thiserror::Error;
 
-/// Errors returned by the core library.
-#[derive(Debug, Error, PartialEq, Eq)]
+/// Errors of this library.
+#[derive(Debug, Error)]
 pub enum Error {
-    /// The caller passed an empty name.
-    #[error("name must not be empty")]
-    EmptyName,
-}
-
-/// Build a greeting for `name`.
-///
-/// # Errors
-///
-/// Returns [`Error::EmptyName`] when `name` is empty or whitespace only.
-pub fn greet(name: &str) -> Result<String, Error> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(Error::EmptyName);
-    }
-    Ok(format!("Hello, {name}!"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn greets_trimmed_name() {
-        assert_eq!(greet("  Jo ").unwrap(), "Hello, Jo!");
-    }
-
-    #[test]
-    fn rejects_blank_name() {
-        assert_eq!(greet("   "), Err(Error::EmptyName));
-    }
+    /// The game sent something gloam does not understand.
+    #[error("the game sent data gloam cannot read: {0}")]
+    Payload(String),
+    /// The game data file is wrong.
+    #[error("game data: {0}")]
+    Catalog(String),
 }

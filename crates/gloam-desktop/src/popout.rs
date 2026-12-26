@@ -1,0 +1,885 @@
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
+//! The window on top of the game, in the `DummVinci` codex style: parchment, iron-gall ink, hairlines and a ruler.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
+    Margin, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, ViewportBuilder,
+    ViewportCommand, WindowLevel, pos2, vec2,
+};
+use gloam_core::advise::{Action, Advice, Pick, Reason, Strategy};
+use gloam_core::board::{self, COLUMNS, Cell, ROWS, Spot};
+use gloam_core::coach::{Foe, Me, View};
+use gloam_core::state::Phase;
+
+use crate::Error;
+use crate::engine::Engine;
+use crate::icons::Icons;
+use crate::settings::{Settings, ZOOM};
+use crate::setup;
+
+const SIZE: [f32; 2] = [460.0, 800.0];
+const SMALLEST: [f32; 2] = [380.0, 300.0];
+const RADIUS: CornerRadius = CornerRadius::same(6);
+/// Cards that show their reasons without a click.
+const OPEN: usize = 2;
+
+/// Colours of the codex theme.
+#[derive(Debug, Clone, Copy)]
+struct Inks {
+    paper: Color32,
+    leaf: Color32,
+    ink: Color32,
+    muted: Color32,
+    good: Color32,
+    bad: Color32,
+    rule: Color32,
+    hair: Color32,
+    strand: Color32,
+}
+
+const DARK: Inks = Inks {
+    paper: Color32::from_rgb(0x1D, 0x15, 0x0F),
+    leaf: Color32::from_rgb(0x2A, 0x1F, 0x16),
+    ink: Color32::from_rgb(0xF2, 0xE6, 0xCA),
+    muted: Color32::from_rgb(0xCD, 0xB8, 0x8F),
+    good: Color32::from_rgb(0x8B, 0xB9, 0xE3),
+    bad: Color32::from_rgb(0xE9, 0x91, 0x6C),
+    rule: Color32::from_rgb(0x8A, 0x6F, 0x52),
+    hair: Color32::from_rgb(0x4A, 0x38, 0x29),
+    strand: Color32::from_rgb(0xD9, 0x77, 0x57),
+};
+
+const LIGHT: Inks = Inks {
+    paper: Color32::from_rgb(0xF4, 0xEA, 0xD2),
+    leaf: Color32::from_rgb(0xEB, 0xDD, 0xBB),
+    ink: Color32::from_rgb(0x3B, 0x26, 0x18),
+    muted: Color32::from_rgb(0x5C, 0x42, 0x30),
+    good: Color32::from_rgb(0x2A, 0x5E, 0x90),
+    bad: Color32::from_rgb(0x9C, 0x43, 0x25),
+    rule: Color32::from_rgb(0x8A, 0x6A, 0x4A),
+    hair: Color32::from_rgb(0xC8, 0xB1, 0x89),
+    strand: Color32::from_rgb(0xD9, 0x77, 0x57),
+};
+
+/// Serif italics for titles, and a face for everything else. Fonts of the system, first match wins.
+const TITLES: [&str; 5] = [
+    r"C:\Windows\Fonts\georgiai.ttf",
+    r"C:\Windows\Fonts\palai.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+];
+const TEXTS: [&str; 5] = [
+    r"C:\Windows\Fonts\georgia.ttf",
+    r"C:\Windows\Fonts\segoeui.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+];
+
+fn fonts() -> Result<FontDefinitions, Error> {
+    let load = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|n| std::fs::read(Path::new(n)).ok())
+            .ok_or_else(|| {
+                Error::Window(format!(
+                    "none of these fonts is installed: {}",
+                    names.join(", ")
+                ))
+            })
+    };
+    let mut fonts = FontDefinitions::empty();
+    for (name, files, families) in [
+        ("title", &TITLES, vec![title_family()]),
+        (
+            "text",
+            &TEXTS,
+            vec![FontFamily::Proportional, FontFamily::Monospace],
+        ),
+    ] {
+        let data = FontData::from_owned(load(files)?);
+        fonts.font_data.insert(name.into(), Arc::new(data));
+        for family in families {
+            fonts.families.insert(family, vec![name.into()]);
+        }
+    }
+    Ok(fonts)
+}
+
+fn title_family() -> FontFamily {
+    FontFamily::Name("title".into())
+}
+
+fn style(ctx: &egui::Context, inks: &Inks, dark: bool) {
+    ctx.set_theme(if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
+    ctx.all_styles_mut(|style| {
+        let size = |n| FontId::new(n, FontFamily::Proportional);
+        style.text_styles = BTreeMap::from([
+            (TextStyle::Small, size(14.0)),
+            (TextStyle::Body, size(16.0)),
+            (TextStyle::Button, size(16.0)),
+            (TextStyle::Monospace, size(15.0)),
+            (TextStyle::Heading, FontId::new(30.0, title_family())),
+        ]);
+        style.spacing.item_spacing = vec2(8.0, 5.0);
+        // Next to the cards, not on top of them.
+        style.spacing.scroll = egui::style::ScrollStyle::thin();
+        style.spacing.scroll.floating_allocated_width = 10.0;
+        let visuals = &mut style.visuals;
+        visuals.panel_fill = inks.paper;
+        visuals.window_fill = inks.paper;
+        visuals.extreme_bg_color = inks.leaf;
+        visuals.selection.bg_fill = inks.strand;
+        visuals.selection.stroke = Stroke::new(1.0, inks.paper);
+        for widget in [
+            &mut visuals.widgets.noninteractive,
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            widget.fg_stroke = Stroke::new(1.0, inks.ink);
+            widget.bg_stroke = Stroke::new(1.0, inks.hair);
+            widget.weak_bg_fill = inks.leaf;
+            widget.bg_fill = inks.hair;
+            widget.corner_radius = RADIUS;
+        }
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, inks.rule);
+    });
+}
+
+struct Popout {
+    engine: Arc<Engine>,
+    icons: Icons,
+    /// Port the game sends to; none in the demo.
+    port: Option<u16>,
+    /// Result of connecting the game.
+    connected: Option<Result<String, String>>,
+    settings: Settings,
+    /// Where the settings are kept.
+    file: Option<PathBuf>,
+    styled: Option<bool>,
+    /// Cards the player opened or closed by hand, by title.
+    toggled: BTreeMap<String, bool>,
+    /// Shop card being looked at: its place and hero.
+    picked: Option<(usize, i64)>,
+}
+
+/// Open the window and stay in it until it is closed. Without a `port` it is a demo. `file` keeps the settings of the window; without one nothing is
+/// kept. `start` gets a function that asks for a repaint.
+///
+/// # Errors
+///
+/// Returns [`Error::Window`] when no window can be opened or no font is found.
+pub fn open(
+    engine: Arc<Engine>,
+    port: Option<u16>,
+    file: Option<PathBuf>,
+    start: impl FnOnce(Arc<dyn Fn() + Send + Sync>) + 'static,
+) -> Result<(), Error> {
+    let fonts = fonts()?;
+    let icons = Icons::shipped()?;
+    let settings = match file.as_deref().map(Settings::load) {
+        Some(Ok(settings)) => settings,
+        Some(Err(e)) => {
+            engine.settings(Some(format!("Cannot read the settings: {e}")));
+            Settings::default()
+        }
+        None => Settings::default(),
+    };
+    engine.coach().follow(settings.strategy());
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title("gloam")
+            .with_inner_size(SIZE)
+            .with_min_inner_size(SMALLEST)
+            .with_window_level(level(settings.on_top)),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "gloam",
+        options,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_fonts(fonts);
+            cc.egui_ctx.set_zoom_factor(settings.zoom);
+            let ctx = cc.egui_ctx.clone();
+            start(Arc::new(move || ctx.request_repaint()));
+            Ok(Box::new(Popout {
+                engine,
+                icons,
+                port,
+                connected: None,
+                settings,
+                file,
+                styled: None,
+                toggled: BTreeMap::new(),
+                picked: None,
+            }))
+        }),
+    )
+    .map_err(|e| Error::Window(e.to_string()))
+}
+
+fn connect(games: &[PathBuf], port: u16) -> Result<String, String> {
+    if games.is_empty() {
+        return Err(
+            "Underlords not found. Open a terminal in the folder of gloam.exe and run: .\\gloam setup --game \"Underlords folder\""
+                .into(),
+        );
+    }
+    for game in games {
+        setup::install(game, port).map_err(|e| e.to_string())?;
+    }
+    Ok("Done. Now restart Underlords.".into())
+}
+
+fn level(on_top: bool) -> WindowLevel {
+    if on_top {
+        WindowLevel::AlwaysOnTop
+    } else {
+        WindowLevel::Normal
+    }
+}
+
+impl eframe::App for Popout {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let dark = self.settings.dark;
+        let inks = if dark { DARK } else { LIGHT };
+        if self.styled != Some(dark) {
+            style(ui.ctx(), &inks, dark);
+            self.styled = Some(dark);
+        }
+        let before = self.settings.clone();
+        let (view, strategy) = {
+            let coach = self.engine.coach();
+            (coach.view(), coach.strategy())
+        };
+        let page = Frame::new().fill(inks.paper).inner_margin(Margin::same(14));
+        egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            self.header(ui, &inks);
+            egui::Panel::bottom("learning")
+                .frame(Frame::new().fill(inks.paper))
+                .show_separator_line(false)
+                .show(ui, |ui| self.footer(ui, &inks));
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| match &*view {
+                    View::Quiet {
+                        title,
+                        text,
+                        silent,
+                    } => {
+                        quiet(ui, &inks, title, text);
+                        if *silent {
+                            self.connect(ui, &inks);
+                        }
+                    }
+                    View::Playing {
+                        phase,
+                        me,
+                        chance,
+                        rough,
+                        cards,
+                        shop,
+                        foes,
+                    } => {
+                        standing(ui, &inks, me);
+                        self.strategies(ui, &inks, strategy);
+                        moment(ui, &inks, *phase, *chance, *rough);
+                        // While something else has to be picked, that comes first.
+                        if *phase != Phase::Choose {
+                            self.shop(ui, &inks, shop, *rough);
+                        }
+                        if cards.is_empty() {
+                            ui.label(
+                                RichText::new("Nothing to do. Enjoy the game.").color(inks.muted),
+                            );
+                        }
+                        for (i, (title, advice)) in cards.iter().enumerate() {
+                            self.card(ui, &inks, i, title, advice);
+                        }
+                        opponents(ui, &inks, foes);
+                    }
+                });
+        });
+        self.apply(ui.ctx(), &before);
+        // Nothing moves by itself; new messages ask for a repaint. This only covers a missed one.
+        ui.ctx().request_repaint_after(Duration::from_secs(2));
+    }
+}
+
+impl Popout {
+    /// Put changed settings to work and keep them.
+    fn apply(&self, ctx: &egui::Context, before: &Settings) {
+        let now = &self.settings;
+        if now == before {
+            return;
+        }
+        ctx.set_zoom_factor(now.zoom);
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level(now.on_top)));
+        self.engine.coach().follow(now.strategy());
+        if let Some(saved) = self.file.as_deref().map(|f| now.save(f)) {
+            let problem = saved.err();
+            self.engine
+                .settings(problem.map(|e| format!("Cannot save the settings: {e}")));
+        }
+        ctx.request_repaint();
+    }
+
+    fn header(&mut self, ui: &mut Ui, inks: &Inks) {
+        // Wraps instead of pushing the left edge out of the window at large text sizes.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("gloam").heading().color(inks.ink));
+            if self.port.is_none() {
+                ui.label(RichText::new("demo").small().color(inks.bad));
+            }
+            let settings = &mut self.settings;
+            let small = |text| egui::Button::new(RichText::new(text).small());
+            let color = if settings.on_top {
+                DARK.paper
+            } else {
+                inks.ink
+            };
+            let pin = RichText::new("Always on top").small().color(color);
+            let pin = egui::Button::selectable(settings.on_top, pin).frame_when_inactive(true);
+            if ui.add(pin).clicked() {
+                settings.on_top = !settings.on_top;
+            }
+            for (sign, step) in [("A-", -0.1), ("A+", 0.1)] {
+                if ui.add(small(sign)).clicked() {
+                    settings.zoom = (settings.zoom + step).clamp(ZOOM.0, ZOOM.1);
+                }
+            }
+            let other = if settings.dark { "Light" } else { "Dark" };
+            if ui.add(small(other)).clicked() {
+                settings.dark = !settings.dark;
+            }
+        });
+        ruler(ui, inks);
+    }
+
+    /// Button that makes the game send its state here.
+    fn connect(&mut self, ui: &mut Ui, inks: &Inks) {
+        let Some(port) = self.port else { return };
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("First time? gloam adds one cfg file to the Underlords folder.")
+                .small()
+                .color(inks.muted),
+        );
+        if ui.button("Connect Underlords").clicked() {
+            self.connected = Some(connect(&setup::find(), port));
+        }
+        match &self.connected {
+            Some(Ok(text)) => ui.label(RichText::new(text).color(inks.good)),
+            Some(Err(text)) => ui.label(RichText::new(text).color(inks.bad)),
+            None => return,
+        };
+    }
+
+    fn footer(&self, ui: &mut Ui, inks: &Inks) {
+        ui.add_space(4.0);
+        hairline(ui, inks);
+        if let Some(problem) = self.engine.problem() {
+            ui.label(RichText::new(problem).small().color(inks.bad));
+        }
+        ui.label(
+            RichText::new(self.engine.learning())
+                .small()
+                .color(inks.muted),
+        );
+    }
+
+    fn strategies(&mut self, ui: &mut Ui, inks: &Inks, current: Strategy) {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            for strategy in Strategy::ALL {
+                let on = strategy == current;
+                let color = if on { inks.paper } else { inks.ink };
+                let button =
+                    egui::Button::selectable(on, RichText::new(strategy.name()).color(color))
+                        .frame_when_inactive(true);
+                if ui.add(button).clicked() {
+                    self.settings.strategy = strategy.name().into();
+                }
+            }
+        });
+        ui.label(RichText::new(current.about()).small().color(inks.muted));
+    }
+
+    /// The shop as buttons with the win chance of each hero; a click opens the comparison.
+    fn shop(&mut self, ui: &mut Ui, inks: &Inks, shop: &[(String, Pick)], rough: Option<usize>) {
+        if shop.is_empty() {
+            return;
+        }
+        ui.label(
+            RichText::new("Shop: click a hero to see your win chance")
+                .small()
+                .color(inks.muted),
+        );
+        ui.columns(shop.len().max(5), |columns| {
+            for (ui, (name, pick)) in columns.iter_mut().zip(shop) {
+                let key = (pick.place, pick.hero);
+                let on = self.picked == Some(key);
+                if self
+                    .tile(ui, inks, name, pick, (on, rough.is_some()))
+                    .clicked()
+                {
+                    self.picked = (!on).then_some(key);
+                }
+            }
+        });
+        if let Some((name, pick)) = shop
+            .iter()
+            .find(|(_, p)| self.picked == Some((p.place, p.hero)))
+        {
+            comparison(ui, inks, name, pick, rough);
+        }
+    }
+
+    /// Icon, name, price and win chance of a hero in the shop.
+    fn tile(
+        &self,
+        ui: &mut Ui,
+        inks: &Inks,
+        name: &str,
+        pick: &Pick,
+        (on, rough): (bool, bool),
+    ) -> egui::Response {
+        let size = vec2(ui.available_width(), 104.0);
+        let (area, tile) = ui.allocate_exact_size(size, Sense::click());
+        let border = if on || tile.hovered() {
+            inks.good
+        } else {
+            inks.hair
+        };
+        let paint = ui.painter_at(area);
+        paint.rect_filled(area, RADIUS, inks.leaf);
+        paint.rect_stroke(area, RADIUS, Stroke::new(1.0, border), StrokeKind::Inside);
+        let top = |y: f32| pos2(area.center().x, area.top() + y);
+        let radius = (area.width() / 2.0 - 2.0).min(18.0);
+        self.icons.paint(&paint, pick.hero, top(24.0), radius);
+        let ink = if pick.affordable {
+            inks.ink
+        } else {
+            inks.muted
+        };
+        let line = |at, text: String, size: f32, color| {
+            let font = FontId::new(size, FontFamily::Proportional);
+            paint.text(at, Align2::CENTER_CENTER, text, font, color);
+        };
+        line(top(61.0), lines(name, 11), 13.0, ink);
+        let (text, color) = match pick.next.or(pick.all) {
+            Some((before, after)) => {
+                let about = if rough { "~" } else { "" };
+                (format!("{about}{after}%"), inks.change(before, after))
+            }
+            None => (format!("{} gold", pick.cost), inks.muted),
+        };
+        line(top(90.0), text, 15.0, color);
+        tile.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    fn card(&mut self, ui: &mut Ui, inks: &Inks, i: usize, title: &str, advice: &Advice) {
+        let first = i == 0;
+        let open = self
+            .toggled
+            .get(title)
+            .copied()
+            .unwrap_or(i < OPEN || matches!(advice.action, Action::Place(_)));
+        let border = if first { inks.strand } else { inks.hair };
+        let card = Frame::new()
+            .fill(inks.leaf)
+            .stroke(Stroke::new(1.0, border))
+            .corner_radius(RADIUS)
+            .inner_margin(Margin::symmetric(12, 9))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let size = if first { 23.0 } else { 20.0 };
+                let font = FontId::new(size, title_family());
+                ui.horizontal(|ui| {
+                    if let Some(id) = subject(&advice.action) {
+                        let (at, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                        self.icons.paint(ui.painter(), id, at.center(), 16.0);
+                    }
+                    ui.add(
+                        egui::Label::new(RichText::new(title).font(font).color(inks.ink)).wrap(),
+                    );
+                });
+                if let (true, Action::Place(spots)) = (open, &advice.action) {
+                    let named: Vec<_> = {
+                        let coach = self.engine.coach();
+                        spots.iter().map(|s| (*s, coach.hero(s.hero))).collect()
+                    };
+                    chess(ui, inks, &self.icons, &named);
+                }
+                let shown = if open { advice.reasons.len() } else { 1 };
+                for reason in &advice.reasons[..shown.min(advice.reasons.len())] {
+                    why(ui, inks, reason);
+                }
+                let more = advice.reasons.len() - shown.min(advice.reasons.len());
+                if more > 0 {
+                    ui.label(
+                        RichText::new(format!("{more} more"))
+                            .small()
+                            .color(inks.muted),
+                    );
+                }
+            });
+        let area = card.response.rect;
+        if ui
+            .interact(area, ui.scope_id().with(("card", title)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            self.toggled.insert(title.to_owned(), !open);
+        }
+    }
+}
+
+/// The own half of the board, the opponent above. Heroes that move are filled, with a line from where they stand.
+fn chess(ui: &mut Ui, inks: &Inks, icons: &Icons, spots: &[(Spot, String)]) {
+    let margin = 14.0;
+    let wide = (ui.available_width() - margin) / to_f32(COLUMNS);
+    let high = wide.min(50.0);
+    let size = vec2(ui.available_width(), high * to_f32(ROWS) + margin);
+    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+    let paint = ui.painter_at(area.expand(1.0));
+    let cell = |(x, y): Cell| {
+        let corner = pos2(
+            area.left() + margin + wide * to_f32(x),
+            area.top() + high * to_f32(ROWS - 1 - y),
+        );
+        Rect::from_min_size(corner, vec2(wide, high))
+    };
+    let small = FontId::new(10.5, FontFamily::Proportional);
+    let label = |at, text: String, color| {
+        paint.text(at, Align2::CENTER_CENTER, text, small.clone(), color);
+    };
+    for y in 0..ROWS {
+        for x in 0..COLUMNS {
+            let square = cell((x, y));
+            if (x + y) % 2 == 0 {
+                paint.rect_filled(square, 0.0, inks.paper);
+            }
+            paint.rect_stroke(square, 0.0, Stroke::new(1.0, inks.hair), StrokeKind::Middle);
+        }
+        let row = pos2(area.left() + margin / 2.0, cell((0, y)).center().y);
+        label(row, (y + 1).to_string(), inks.muted);
+    }
+    for (x, name) in (0..COLUMNS).zip('A'..) {
+        let column = pos2(cell((x, 0)).center().x, area.bottom() - margin / 2.0);
+        label(column, name.to_string(), inks.muted);
+    }
+    for (spot, _) in spots.iter().filter(|(s, _)| s.moves()) {
+        if let Some(from) = spot.from {
+            let (a, b) = (cell(from).center(), cell(spot.to).center());
+            paint.line_segment([a, b], Stroke::new(1.5, inks.strand));
+            paint.circle_stroke(a, 4.0, Stroke::new(1.5, inks.strand));
+        }
+    }
+    for (spot, name) in spots {
+        let square = cell(spot.to).shrink(2.0);
+        let (fill, ink) = if spot.moves() {
+            (inks.strand, DARK.paper)
+        } else {
+            (inks.hair, inks.ink)
+        };
+        paint.rect_filled(square, 3.0, fill);
+        let at = square.center();
+        icons.paint(&paint, spot.hero, pos2(at.x, square.top() + 12.0), 11.0);
+        // Long names get smaller letters instead of being cut.
+        let long = name
+            .split_whitespace()
+            .take(2)
+            .any(|w| w.chars().count() > 8);
+        let font = FontId::new(if long { 8.5 } else { 10.5 }, FontFamily::Proportional);
+        let below = pos2(at.x, square.bottom() - 11.0);
+        paint.text(below, Align2::CENTER_CENTER, lines(name, 11), font, ink);
+    }
+}
+
+/// Hero in the title of a card.
+fn subject(action: &Action) -> Option<i64> {
+    match action {
+        Action::Lead(id, _) => Some(1000 + i64::from(*id)),
+        Action::Buy(_, id)
+        | Action::Field(id)
+        | Action::Swap(id, _)
+        | Action::Equip(_, id)
+        | Action::Sell(_, _, id) => Some(*id),
+        _ => None,
+    }
+}
+
+/// A name on at most two lines of `most` letters.
+fn lines(name: &str, most: usize) -> String {
+    let words = name.split_whitespace().take(2);
+    let short: Vec<String> = words.map(|w| w.chars().take(most).collect()).collect();
+    short.join("\n")
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "columns and rows of a small board"
+)]
+fn to_f32(n: i32) -> f32 {
+    n as f32
+}
+
+/// Everything about one hero in the shop.
+fn comparison(ui: &mut Ui, inks: &Inks, name: &str, pick: &Pick, rough: Option<usize>) {
+    Frame::new()
+        .fill(inks.leaf)
+        .stroke(Stroke::new(1.0, inks.good))
+        .corner_radius(RADIUS)
+        .inner_margin(Margin::symmetric(12, 9))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let font = FontId::new(21.0, title_family());
+            let title = format!("If you buy {name}, {} gold", pick.cost);
+            ui.label(RichText::new(title).font(font).color(inks.ink));
+            for (who, chance) in [
+                ("Next opponent", pick.next),
+                ("All opponents, average", pick.all),
+            ] {
+                if let Some((before, after)) = chance {
+                    meter(ui, inks, who, before, after);
+                }
+            }
+            if pick.next.is_none() && pick.all.is_none() {
+                ui.label(
+                    RichText::new("No win chance yet: gloam learns from your first matches.")
+                        .color(inks.bad),
+                );
+            } else if let Some(n) = rough {
+                let text = format!("A rough guess: gloam has learned from {n} matches so far.");
+                ui.label(RichText::new(text).small().color(inks.muted));
+            }
+            let place = match (pick.used, pick.cell) {
+                (true, Some(cell)) => format!("Best cell: {}", board::name(cell)),
+                _ => "Stays on the bench for now".into(),
+            };
+            ui.label(RichText::new(place).color(inks.ink));
+            let alliances: Vec<_> = pick
+                .alliances
+                .iter()
+                .map(|(name, n, step, active)| {
+                    let on = if *active { " active" } else { "" };
+                    step.map_or_else(
+                        || format!("{name} {n}{on}"),
+                        |s| format!("{name} {n}/{s}{on}"),
+                    )
+                })
+                .collect();
+            let text = format!("Alliances: {}", alliances.join(", "));
+            ui.label(RichText::new(text).small().color(inks.muted));
+            for reason in &pick.reasons {
+                why(ui, inks, reason);
+            }
+        });
+}
+
+impl Inks {
+    /// Color of a win chance that goes from `before` to `after`.
+    fn change(&self, before: i32, after: i32) -> egui::Color32 {
+        match after.cmp(&before) {
+            std::cmp::Ordering::Less => self.bad,
+            std::cmp::Ordering::Equal => self.muted,
+            std::cmp::Ordering::Greater => self.good,
+        }
+    }
+}
+
+/// Win chance without (line) and with the hero (bar).
+fn meter(ui: &mut Ui, inks: &Inks, who: &str, before: i32, after: i32) {
+    let color = inks.change(before, after);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(who).small().color(inks.muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let text = format!("{before}% to {after}% ({:+})", after - before);
+            ui.label(RichText::new(text).color(color));
+        });
+    });
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 7.0), Sense::hover());
+    let at = |percent: i32| area.left() + area.width() * to_f32(percent) / 100.0;
+    let paint = ui.painter();
+    paint.rect_filled(area, 3.0, inks.hair);
+    let bar = Rect::from_min_max(area.min, pos2(at(after), area.bottom()));
+    paint.rect_filled(bar, 3.0, color);
+    paint.vline(at(before), area.y_range(), Stroke::new(2.0, inks.ink));
+}
+
+/// A ticked or crossed box and the reason; a dash for one that does not count.
+fn why(ui: &mut Ui, inks: &Inks, reason: &Reason) {
+    let good = reason.points > 0;
+    ui.horizontal_top(|ui| {
+        let (area, _) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::hover());
+        let square = Rect::from_center_size(area.center(), Vec2::splat(12.0));
+        let color = match reason.points {
+            0 => inks.muted,
+            1.. => inks.good,
+            _ => inks.bad,
+        };
+        let pen = Stroke::new(1.6, color);
+        let paint = ui.painter();
+        paint.rect_stroke(square, 2.0, Stroke::new(1.0, inks.rule), StrokeKind::Inside);
+        let at = |x: f32, y: f32| pos2(square.left() + 12.0 * x, square.top() + 12.0 * y);
+        if good {
+            paint.line_segment([at(0.22, 0.52), at(0.43, 0.74)], pen);
+            paint.line_segment([at(0.43, 0.74), at(0.80, 0.26)], pen);
+        } else if reason.points == 0 {
+            paint.line_segment([at(0.27, 0.5), at(0.73, 0.5)], pen);
+        } else {
+            paint.line_segment([at(0.27, 0.27), at(0.73, 0.73)], pen);
+            paint.line_segment([at(0.73, 0.27), at(0.27, 0.73)], pen);
+        }
+        let color = if good { inks.ink } else { inks.muted };
+        ui.add(egui::Label::new(RichText::new(&reason.text).color(color)).wrap());
+    });
+}
+
+fn quiet(ui: &mut Ui, inks: &Inks, title: &str, text: &str) {
+    ui.add_space(18.0);
+    let font = FontId::new(20.0, title_family());
+    ui.label(RichText::new(title).font(font).color(inks.ink));
+    ui.label(RichText::new(text).color(inks.muted));
+}
+
+fn standing(ui: &mut Ui, inks: &Inks, me: &Me) {
+    let values = [
+        ("HP", me.health.to_string()),
+        ("Gold", me.gold.to_string()),
+        ("Level", me.level.to_string()),
+        ("Board", format!("{}/{}", me.board.0, me.board.1)),
+        ("W-L", format!("{}-{}", me.score.0, me.score.1)),
+    ];
+    ui.columns(values.len(), |columns| {
+        for (ui, (name, value)) in columns.iter_mut().zip(values) {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let name = RichText::new(name).small().color(inks.muted);
+            let value = RichText::new(value).size(21.0).color(inks.ink);
+            for text in [name, value] {
+                ui.add(egui::Label::new(text).extend());
+            }
+        }
+    });
+}
+
+fn moment(ui: &mut Ui, inks: &Inks, phase: Phase, chance: Option<i32>, rough: Option<usize>) {
+    ui.add_space(4.0);
+    hairline(ui, inks);
+    let text = match phase {
+        Phase::Prepare => "Get ready",
+        Phase::Choose => "Time to pick",
+        Phase::Fight => "Fight, shop is open",
+    };
+    ui.horizontal(|ui| {
+        let font = FontId::new(19.0, title_family());
+        ui.label(RichText::new(text).font(font).color(inks.muted));
+        if let Some(chance) = chance {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let color = if chance >= 50 { inks.good } else { inks.bad };
+                let kind = rough.map_or("", |_| "rough ");
+                ui.label(RichText::new(format!("{kind}win chance {chance}%")).color(color));
+            });
+        }
+    });
+}
+
+fn opponents(ui: &mut Ui, inks: &Inks, foes: &[Foe]) {
+    ui.add_space(6.0);
+    hairline(ui, inks);
+    let font = FontId::new(19.0, title_family());
+    ui.label(RichText::new("Opponents").font(font).color(inks.muted));
+    for foe in foes {
+        let next = if foe.next { ", next" } else { "" };
+        let title = format!("{}  HP {}  Lv {}{next}", foe.name, foe.health, foe.level);
+        let color = if foe.next { inks.strand } else { inks.ink };
+        egui::CollapsingHeader::new(RichText::new(title).color(color))
+            .id_salt(&foe.name)
+            .default_open(foe.next)
+            .show(ui, |ui| foe_details(ui, inks, foe));
+    }
+}
+
+fn foe_details(ui: &mut Ui, inks: &Inks, foe: &Foe) {
+    let heroes = foe.heroes.iter().map(|(name, stars)| {
+        if *stars > 1 {
+            format!("{name} ({stars}-star)")
+        } else {
+            name.clone()
+        }
+    });
+    let alliances = foe.alliances.iter().map(|(name, n)| format!("{name} {n}"));
+    for (name, text) in [
+        ("Board", heroes.collect::<Vec<_>>().join(", ")),
+        ("Alliances", alliances.collect::<Vec<_>>().join(", ")),
+        ("Items", foe.items.join(", ")),
+        ("Wants", foe.wants.join(", ")),
+    ] {
+        if !text.is_empty() {
+            ui.label(
+                RichText::new(format!("{name}: {text}"))
+                    .small()
+                    .color(inks.muted),
+            );
+        }
+    }
+}
+
+fn hairline(ui: &mut Ui, inks: &Inks) {
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter()
+        .hline(area.x_range(), area.center().y, Stroke::new(1.0, inks.hair));
+}
+
+/// The measuring edge under the title.
+fn ruler(ui: &mut Ui, inks: &Inks) {
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    let pen = Stroke::new(1.0, inks.rule);
+    let paint = ui.painter();
+    paint.hline(area.x_range(), area.top(), pen);
+    let mut x = area.left();
+    let mut n = 0;
+    while x <= area.right() {
+        let length = if n % 5 == 0 { 7.0 } else { 3.5 };
+        paint.vline(x, area.top()..=area.top() + length, pen);
+        x += 7.0;
+        n += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connecting_adds_the_file_or_says_why_not() {
+        assert!(connect(&[], 3737).is_err());
+        let folder = tempfile::tempdir().unwrap();
+        let game = folder.path().to_owned();
+        assert!(
+            connect(std::slice::from_ref(&game), 3737).is_err(),
+            "not a game folder"
+        );
+        std::fs::create_dir_all(game.join("game/dac/cfg")).unwrap();
+        assert!(connect(std::slice::from_ref(&game), 3737).is_ok());
+        assert_eq!(
+            std::fs::read_dir(game.join("game/dac/cfg"))
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+}

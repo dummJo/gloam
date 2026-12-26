@@ -17,6 +17,11 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 gloam-core.workspace = true
+gloam-desktop.workspace = true
+gloam-learn.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

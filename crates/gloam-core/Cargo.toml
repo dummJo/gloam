@@ -1,6 +1,6 @@
 [package]
 name = "gloam-core"
-description = "Core library of gloam."
+description = "Match state from the game, the AI-only gate and the recommendations."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,10 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-# Exceptions to `cargo xtask guard`. Empty on purpose: the program and its tooling are Rust.
+# Exceptions to `cargo xtask guard`. Everything not listed here stays Rust.
 #
 # Every [[allow]] entry needs the written approval of dummJo before it is merged (see docs/LANGUAGE-POLICY.md).
 # The guard cannot check that; the review of this file is the control. An entry that matches nothing is an error.
@@ -10,3 +10,15 @@
 # match = "libz-sys"           # crate name, or the path shown in the failure message; * is a wildcard
 # reason = "why Rust alone does not do, and what was considered instead"
 # approved_by = "dummJo, 2027-01-01, where the approval is recorded"
+
+[[allow]]
+rule = "dependency"
+match = "cc"
+reason = "Only in the lock file: eframe > winit > android-activity. Android is not a target and it is never compiled. A native Win32 window needs `unsafe`, which this workspace forbids."
+approved_by = "dummJo, 2026-12-25, Claude Code session that created gloam"
+
+[[allow]]
+rule = "dependency"
+match = "pkg-config"
+reason = "Build-time lookup of system libraries on Linux: wgpu > khronos-egl and eframe > winit > x11-dl, wayland-sys. Not compiled for Windows, the platform gloam is for."
+approved_by = "dummJo, 2026-12-25, Claude Code session that created gloam"
