@@ -17,7 +17,7 @@ xtask/                repository tooling, run as `cargo xtask`; never shipped
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --locked
+cargo test --workspace --all-features --locked
 cargo deny check        # cargo install cargo-deny --locked
 cargo xtask license
 cargo xtask guard

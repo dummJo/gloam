@@ -6,18 +6,25 @@ is only suspected.
 
 ## Never run with the real game
 
-Fact: everything so far ran on Linux with made-up matches and a software GPU. Not proven: Windows, an NVIDIA card, and a
-real Underlords match. These points can fail first:
+Fact: the live feed, the tips and the win chance have only run with made-up matches. Parts have run on Windows 11 with an
+NVIDIA card: `gloam gpu` finds the card, the listener starts on `127.0.0.1` and survives empty and broken messages, and
+`gloam review` reads a real `console.log` (reported in [PR #3](https://github.com/dummJo/gloam/pull/3) with 13 matches; an independent
+check of the same log folder later found 8 Ranked Turbo matches, probably because old logs rotate away). Not proven: a real Underlords match with the game sending data to gloam, and any
+match against bots. These points can fail first:
 
 - The cfg file follows the format of other Valve games. That Underlords accepts it as written is an assumption, and so is
   whether the launch option `-gamestateintegration` is needed.
 - `rank` is read as stars 1 to 3. The two sources disagree on whether it starts at 0.
 - Whether matches against bots can still be started. Recordings from October 2025 show that they could then.
+- `gloam review` and its "rating": the format of the post-match record is known only from Ranked Turbo matches. That the
+  `initial_level_score` and `final_level_score` fields are a rating, and that `position` is the final place, is inferred from
+  log data (see `docs/GAME-DATA.md`), not from anything Valve wrote. Matches against bots and other modes have not been seen.
 - Always on top is a normal Windows window level. Over exclusive fullscreen it is up to Windows.
 
 ## Advice and percentages are estimates
 
-- Scores of the cards and of the board are rules of thumb. Nobody has measured that they win more often.
+- The suggested moves, the suggested cells and the win chance are suggestions and estimates, not facts about the game.
+  Scores of the cards and of the board are rules of thumb. Nobody has measured that they win more often.
 - The model is a logistic regression on heroes, stars, price, alliances, level and item tiers. It ignores places and what an
   item does, so moving a hero does not change the percentage. Below 20 matches the percentage is marked as rough and gives
   no points. The limit of 20 is a judgment, backed by simulated matches only.
