@@ -17,6 +17,7 @@ doc = false
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"

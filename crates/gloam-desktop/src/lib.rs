@@ -3,6 +3,7 @@
 
 pub mod engine;
 pub mod icons;
+pub mod install;
 pub mod listen;
 pub mod popout;
 pub mod settings;

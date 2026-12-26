@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
@@ -19,10 +19,14 @@ use gloam_core::state::Phase;
 use crate::Error;
 use crate::engine::Engine;
 use crate::icons::Icons;
-use crate::settings::{Settings, ZOOM};
+use crate::settings::{Placement, Settings, ZOOM};
 use crate::setup;
 
 const SIZE: [f32; 2] = [460.0, 800.0];
+/// Name in the title bar and the taskbar.
+const TITLE: &str = "gloam";
+/// How long the window has to rest before its place is kept, so that a drag does not write the file at every frame.
+const REST: Duration = Duration::from_millis(600);
 const SMALLEST: [f32; 2] = [380.0, 300.0];
 const RADIUS: CornerRadius = CornerRadius::same(6);
 /// Cards that show their reasons without a click.
@@ -173,6 +177,10 @@ struct Popout {
     toggled: BTreeMap<String, bool>,
     /// Shop card being looked at: its place and hero.
     picked: Option<(usize, i64)>,
+    /// Where the window is now, and since when it has been there.
+    placed: Option<(Placement, Instant)>,
+    /// Title that the window has now.
+    titled: String,
 }
 
 /// Open the window and stay in it until it is closed. Without a `port` it is a demo. `file` keeps the settings of the window; without one nothing is
@@ -198,12 +206,21 @@ pub fn open(
         None => Settings::default(),
     };
     engine.coach().follow(settings.strategy());
+    let mut viewport = ViewportBuilder::default()
+        .with_title(TITLE)
+        .with_inner_size(SIZE)
+        .with_min_inner_size(SMALLEST)
+        .with_window_level(level(settings.on_top));
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    if let Some(at) = settings.window.and_then(Placement::plausible) {
+        viewport = viewport
+            .with_inner_size([at.width, at.height])
+            .with_position([at.x, at.y]);
+    }
     let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_title("gloam")
-            .with_inner_size(SIZE)
-            .with_min_inner_size(SMALLEST)
-            .with_window_level(level(settings.on_top)),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -224,10 +241,78 @@ pub fn open(
                 styled: None,
                 toggled: BTreeMap::new(),
                 picked: None,
+                placed: None,
+                titled: TITLE.into(),
             }))
         }),
     )
     .map_err(|e| Error::Window(e.to_string()))
+}
+
+/// The icon of the window and the taskbar. The same drawing is in the program file as its icon, see `gloam-cli`.
+fn window_icon() -> Option<egui::IconData> {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/gloam-256.png")).ok()
+}
+
+/// Show a message in a small window and wait until it is closed. For what must not pass unseen when there is no
+/// console: gloam is a program with a window, and a double click gives it no terminal to print to.
+///
+/// # Errors
+///
+/// Returns [`Error::Window`] when no window can be opened or no font is found.
+pub fn notice(title: &str, text: &str) -> Result<(), Error> {
+    let fonts = fonts()?;
+    let mut viewport = ViewportBuilder::default()
+        .with_title(format!("{TITLE}: {title}"))
+        .with_inner_size([480.0, 260.0])
+        .with_min_inner_size([320.0, 160.0]);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    let (title, text) = (title.to_owned(), text.to_owned());
+    eframe::run_native(
+        "gloam",
+        options,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_fonts(fonts);
+            style(&cc.egui_ctx, &DARK, true);
+            Ok(Box::new(Notice { title, text }))
+        }),
+    )
+    .map_err(|e| Error::Window(e.to_string()))
+}
+
+/// The window of [`notice`].
+struct Notice {
+    title: String,
+    text: String,
+}
+
+impl eframe::App for Notice {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let page = Frame::new().fill(DARK.paper).inner_margin(Margin::same(16));
+        egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            let font = FontId::new(20.0, title_family());
+            ui.label(RichText::new(&self.title).font(font).color(DARK.ink));
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical()
+                .max_height((ui.available_height() - 44.0).max(40.0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.text).color(DARK.muted))
+                            .selectable(true),
+                    );
+                });
+            ui.add_space(10.0);
+            if ui.button("Close").clicked() {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            }
+        });
+    }
 }
 
 fn connect(games: &[PathBuf], port: u16) -> Result<String, String> {
@@ -260,6 +345,7 @@ impl eframe::App for Popout {
             self.styled = Some(dark);
         }
         let before = self.settings.clone();
+        self.keep_place(ui.ctx());
         let (view, strategy) = {
             let coach = self.engine.coach();
             (coach.view(), coach.strategy())
@@ -278,12 +364,7 @@ impl eframe::App for Popout {
                         title,
                         text,
                         silent,
-                    } => {
-                        quiet(ui, &inks, title, text);
-                        if *silent {
-                            self.connect(ui, &inks);
-                        }
-                    }
+                    } => self.waiting(ui, &inks, title, text, *silent),
                     View::Playing {
                         phase,
                         me,
@@ -312,13 +393,93 @@ impl eframe::App for Popout {
                     }
                 });
         });
+        self.name_window(ui.ctx(), &view);
         self.apply(ui.ctx(), &before);
         // Nothing moves by itself; new messages ask for a repaint. This only covers a missed one.
         ui.ctx().request_repaint_after(Duration::from_secs(2));
     }
+
+    fn on_exit(&mut self) {
+        // The place of the window at the moment it is closed, even if it has not rested.
+        let Some((now, _)) = self.placed else { return };
+        if now.plausible().is_some() && self.settings.window != Some(now) {
+            self.settings.window = Some(now);
+            if let Some(file) = &self.file {
+                // Nobody is left to tell; the window is gone.
+                let _ = self.settings.save(file);
+            }
+        }
+    }
 }
 
 impl Popout {
+    /// Note where the window is. After it has rested, the place goes into the settings, which keep it.
+    fn keep_place(&mut self, ctx: &egui::Context) {
+        let info = ctx.input(|i| i.viewport().clone());
+        let gone = [info.minimized, info.maximized, info.fullscreen].contains(&Some(true));
+        let (Some(outer), Some(inner), false) = (info.outer_rect, info.inner_rect, gone) else {
+            return;
+        };
+        // What egui calls a point is zoomed; the window is placed in points before the zoom.
+        let zoom = ctx.zoom_factor();
+        let now = Placement {
+            x: (outer.min.x * zoom).round(),
+            y: (outer.min.y * zoom).round(),
+            width: (inner.width() * zoom).round(),
+            height: (inner.height() * zoom).round(),
+        };
+        let since = match self.placed {
+            Some((was, since)) if was == now => since,
+            _ => Instant::now(),
+        };
+        self.placed = Some((now, since));
+        let kept = self.settings.window == Some(now);
+        if !kept && now.plausible().is_some() {
+            if since.elapsed() >= REST {
+                self.settings.window = Some(now);
+            } else {
+                ctx.request_repaint_after(REST);
+            }
+        }
+    }
+
+    /// The title bar and the taskbar say what gloam is doing.
+    fn name_window(&mut self, ctx: &egui::Context, view: &View) {
+        let title = match view {
+            _ if self.port.is_none() => format!("{TITLE} demo"),
+            View::Quiet { silent: true, .. } => format!("{TITLE}: waiting for Underlords"),
+            _ => TITLE.to_owned(),
+        };
+        if title != self.titled {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.titled = title;
+        }
+    }
+
+    /// Nothing to advise on. While the game has sent nothing, say that gloam is listening and what to do.
+    fn waiting(&mut self, ui: &mut Ui, inks: &Inks, title: &str, text: &str, silent: bool) {
+        if let Some(port) = self.port {
+            ui.add_space(12.0);
+            let (color, line) = if silent {
+                (
+                    inks.muted,
+                    format!("Listening on 127.0.0.1:{port}. Nothing from the game yet."),
+                )
+            } else {
+                (inks.good, "Underlords is sending data.".to_owned())
+            };
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.5, color);
+                ui.label(RichText::new(line).small().color(color));
+            });
+        }
+        quiet(ui, inks, title, text);
+        if silent {
+            self.connect(ui, inks);
+        }
+    }
+
     /// Put changed settings to work and keep them.
     fn apply(&self, ctx: &egui::Context, before: &Settings) {
         let now = &self.settings;
@@ -372,11 +533,12 @@ impl Popout {
     fn connect(&mut self, ui: &mut Ui, inks: &Inks) {
         let Some(port) = self.port else { return };
         ui.add_space(10.0);
-        ui.label(
-            RichText::new("First time? gloam adds one cfg file to the Underlords folder.")
-                .small()
-                .color(inks.muted),
-        );
+        let steps = "First time?\n\
+            1. Press Connect Underlords. It adds one cfg file to the Underlords folder.\n\
+            2. Restart Underlords and start a match against bots.\n\
+            Still waiting? Add the Steam launch option -gamestateintegration.";
+        ui.label(RichText::new(steps).small().color(inks.muted));
+        ui.add_space(6.0);
         if ui.button("Connect Underlords").clicked() {
             self.connected = Some(connect(&setup::find(), port));
         }
@@ -863,6 +1025,16 @@ fn ruler(ui: &mut Ui, inks: &Inks) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_icon_is_the_shipped_drawing() {
+        let icon = window_icon().unwrap();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+        assert_eq!(icon.rgba[3], 0, "the corner outside the tile is clear");
+        let centre = (128 * 256 + 128) * 4;
+        assert_eq!(icon.rgba[centre + 3], 255);
+    }
 
     #[test]
     fn connecting_adds_the_file_or_says_why_not() {
