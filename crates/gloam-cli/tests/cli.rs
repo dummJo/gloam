@@ -43,7 +43,51 @@ fn a_taken_port_is_reported() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port().to_string();
     let data = tempfile::tempdir().unwrap();
-    let out = gloam(&["--port", &port, "--data", data.path().to_str().unwrap()]);
+    let data_dir = data.path().to_str().unwrap();
+    // `--no-window`: a program with a window would otherwise show the error in a window and wait for it to be closed.
+    let out = gloam(&["--port", &port, "--data", data_dir, "--no-window"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("already open"));
+    // The error stays in a file too, for the player who had no console to read it in.
+    let kept = fs::read_to_string(data.path().join("last-error.txt")).unwrap();
+    assert!(kept.contains("already open"), "{kept}");
+}
+
+#[test]
+fn install_adds_the_program_and_one_shortcut() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let desktop = root.path().join("Desktop");
+    fs::create_dir_all(&desktop).unwrap();
+    fs::write(desktop.join("keep.txt"), "mine").unwrap();
+    let args = |extra: &str| {
+        gloam(&[
+            "--data",
+            data.to_str().unwrap(),
+            "--no-window",
+            "install",
+            "--desktop",
+            extra,
+        ])
+    };
+    let done = args(desktop.to_str().unwrap());
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    assert!(data.join("app/gloam.exe").is_file());
+    assert!(desktop.join("Gloam.lnk").is_file());
+    assert_eq!(
+        fs::read_to_string(desktop.join("keep.txt")).unwrap(),
+        "mine"
+    );
+    // The installed copy is the same program.
+    assert_eq!(
+        fs::read(data.join("app/gloam.exe")).unwrap(),
+        fs::read(env!("CARGO_BIN_EXE_gloam")).unwrap()
+    );
+    let wrong = args(root.path().join("missing").to_str().unwrap());
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("does not exist"));
 }

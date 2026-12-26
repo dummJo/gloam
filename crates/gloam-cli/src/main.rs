@@ -1,7 +1,15 @@
 // Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Command line of gloam. Without a command it opens the window.
+//!
+//! On Windows gloam is a program with a window: a double click opens no console. Where there is nothing to print to, what
+//! the player has to see (a taken port, a failed install) is shown in a small window, and the error is also kept in
+//! `last-error.txt` in the data folder. Commands that print (`gpu`, `train`, `setup`) show their output only when it is
+//! redirected, for example `gloam gpu > gpu.txt`; `--no-window` prints errors and results instead of opening a window.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -12,7 +20,7 @@ use gloam_core::catalog::Catalog;
 use gloam_core::sample;
 use gloam_desktop::engine::Engine;
 use gloam_desktop::listen::{Listener, PORT};
-use gloam_desktop::{popout, setup};
+use gloam_desktop::{install, popout, setup};
 use gloam_learn::gpu::{Gpu, survey};
 use gloam_learn::store::Store;
 use gloam_learn::train::{MOST, NEEDED, Outcome, train};
@@ -30,6 +38,9 @@ struct Args {
     /// Local port the game sends to.
     #[arg(long, global = true, default_value_t = PORT)]
     port: u16,
+    /// Print errors and results instead of showing them in a window (for scripts).
+    #[arg(long, global = true)]
+    no_window: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -40,6 +51,12 @@ enum Command {
     Run,
     /// Show the window with a made-up match. Records nothing.
     Demo,
+    /// Copy gloam.exe to the app folder (next to the data folder) and put a shortcut with the icon on the desktop.
+    Install {
+        /// Desktop folder, if gloam does not find it.
+        #[arg(long)]
+        desktop: Option<PathBuf>,
+    },
     /// Make Underlords send its state to gloam: adds one file to its cfg folder.
     Setup {
         /// Underlords folder, if gloam does not find it.
@@ -57,18 +74,90 @@ enum Command {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    let data = folder(args.data.clone()).ok();
+    if let Some(data) = data.clone() {
+        keep_crashes(data);
+    }
+    let window = !args.no_window;
     match args.command {
-        None => run(args.data, args.gpu, args.port).inspect_err(|e| {
-            // Opened with a double click, the console would close before anyone can read this.
-            eprintln!("Error: {e:#}\nPress Enter to close.");
-            let _ = std::io::stdin().read_line(&mut String::new());
-        }),
-        Some(Command::Run) => run(args.data, args.gpu, args.port),
-        Some(Command::Demo) => demo(),
+        None | Some(Command::Run) => report(
+            run(args.data, args.gpu, args.port),
+            "Cannot start",
+            window,
+            data.as_deref(),
+        ),
+        Some(Command::Demo) => report(demo(), "Cannot start", window, data.as_deref()),
+        Some(Command::Install { desktop }) => report(
+            install_here(args.data, desktop, window),
+            "Not installed",
+            window,
+            data.as_deref(),
+        ),
         Some(Command::Setup { game, remove }) => set_up(game, remove, args.port),
         Some(Command::Gpu) => gpus(),
         Some(Command::Train) => train_now(args.data, args.gpu),
     }
+}
+
+/// Without a console nobody reads stderr. Keep the error in a file, and show it in a window.
+fn report(result: Result<()>, title: &str, window: bool, data: Option<&Path>) -> Result<()> {
+    let Err(error) = result else { return Ok(()) };
+    let text = explain(&error);
+    eprintln!("Error: {text}");
+    if let Some(data) = data {
+        let _ = fs::create_dir_all(data);
+        let _ = fs::write(
+            data.join("last-error.txt"),
+            format!("gloam: {title}\n{text}\n"),
+        );
+    }
+    if window {
+        // The message window is a second window of this process; if even that cannot open, the file has the error.
+        let _ = popout::notice(title, &text);
+    }
+    Err(error)
+}
+
+/// The error as the player should read it: what happened and, for a taken port, what to do.
+fn explain(error: &anyhow::Error) -> String {
+    let mut text = format!("{error:#}");
+    if let Some(gloam_desktop::Error::Port { port, .. }) = error.downcast_ref() {
+        let _ = write!(
+            text,
+            "\n\nMost likely gloam is already open: look for its window in the taskbar, close it, and start gloam again.\n\
+             If another program holds port {port}, start gloam with --port <another number> and press Connect Underlords again."
+        );
+    }
+    text
+}
+
+/// A panic ends the program at once, and with no console it would end without a trace. Write it down.
+fn keep_crashes(data: PathBuf) {
+    std::panic::set_hook(Box::new(move |info| {
+        let text = format!("gloam {} stopped: {info}\n", env!("CARGO_PKG_VERSION"));
+        eprint!("{text}");
+        let _ = fs::create_dir_all(&data);
+        let _ = fs::write(data.join("crash.txt"), text);
+    }));
+}
+
+fn install_here(data: Option<PathBuf>, desktop: Option<PathBuf>, window: bool) -> Result<()> {
+    let exe = std::env::current_exe().context("cannot tell where gloam.exe is")?;
+    let desktop = match desktop {
+        Some(desktop) => desktop,
+        None => install::desktop()?,
+    };
+    let done = install::install(&exe, &folder(data)?.join("app"), &desktop)?;
+    let text = format!(
+        "Installed {}\nShortcut {}\nStart gloam from the shortcut on the desktop.",
+        done.exe.display(),
+        done.shortcut.display()
+    );
+    println!("{text}");
+    if window {
+        popout::notice("Installed", &text)?;
+    }
+    Ok(())
 }
 
 fn folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
@@ -207,4 +296,38 @@ fn train_now(data: Option<PathBuf>, gpu: Option<usize>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_port_comes_with_what_to_do() {
+        let taken = gloam_desktop::Error::Port {
+            port: 3737,
+            reason: "in use".into(),
+        };
+        let text = explain(&anyhow::Error::new(taken));
+        assert!(text.contains("already open"), "{text}");
+        assert!(text.contains("--port"), "{text}");
+        assert!(text.contains("3737"), "{text}");
+        let other = explain(&anyhow::anyhow!("no home folder"));
+        assert_eq!(other, "no home folder");
+    }
+
+    #[test]
+    fn a_failure_is_kept_in_a_file_without_a_window() {
+        let data = tempfile::tempdir().unwrap();
+        let result = report(
+            Err(anyhow::anyhow!("boom")),
+            "Cannot start",
+            false,
+            Some(data.path()),
+        );
+        assert!(result.is_err());
+        let kept = fs::read_to_string(data.path().join("last-error.txt")).unwrap();
+        assert_eq!(kept, "gloam: Cannot start\nboom\n");
+        assert!(report(Ok(()), "t", false, None).is_ok());
+    }
 }
