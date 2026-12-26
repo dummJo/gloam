@@ -17,7 +17,7 @@ patterns = [
 ]
 
 [scan]
-machine = ["home", "username", "workspace", "cargo_home", "sysroot"]
+machine = ["home", "username", "workspace", "cargo_home", "sysroot", "target"]
 patterns = [
     '(?i)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----',
     'ghp_',

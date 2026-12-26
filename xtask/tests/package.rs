@@ -29,6 +29,7 @@ fn machine() -> Machine {
         ("workspace", r"D:\work\tree"),
         ("cargo_home", r"C:\Users\ubuntu\.cargo"),
         ("sysroot", r"C:\Users\ubuntu\.rustup\toolchains\stable"),
+        ("target", r"C:\Users\ubuntu\build"),
     ];
     Machine(entries.map(|(k, v)| (k, v.to_owned())).into())
 }
@@ -408,6 +409,14 @@ fn flags_keep_existing_options_and_spaces() {
     assert_eq!(flags[..2], ["--cfg", "a b"]);
     let at = |to: &str| flags.iter().position(|f| f.ends_with(to)).unwrap();
     assert!(at("=/cargo") < at("=/workspace"));
+    // Generated code is included from the target directory, which can lie outside or inside the workspace.
+    assert!(flags.contains(&r"--remap-path-prefix=C:\Users\ubuntu\build=/target".to_owned()));
+    machine
+        .0
+        .insert("target", r"C:\Users\ubuntu\.cargo\checkout\target".into());
+    let flags = split(machine.rustflags(None, None));
+    let at = |to: &str| flags.iter().position(|f| f.ends_with(to)).unwrap();
+    assert!(at("=/workspace") < at("=/target"));
 }
 
 /// Slow: compile in an empty target directory, verify the ZIP and run the extracted program.

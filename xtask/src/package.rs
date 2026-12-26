@@ -101,7 +101,14 @@ pub struct Machine(pub BTreeMap<&'static str, String>);
 
 impl Machine {
     /// Known keys.
-    pub const KEYS: [&'static str; 5] = ["cargo_home", "home", "sysroot", "username", "workspace"];
+    pub const KEYS: [&'static str; 6] = [
+        "cargo_home",
+        "home",
+        "sysroot",
+        "target",
+        "username",
+        "workspace",
+    ];
 
     fn detect(root: &Path) -> Result<Self> {
         let home = env::home_dir().context("no home directory")?;
@@ -175,6 +182,8 @@ impl Machine {
             ("workspace", "/workspace"),
             ("cargo_home", "/cargo"),
             ("sysroot", "/toolchain"),
+            // Code that build scripts generate lives here, and crates include it by full path.
+            ("target", "/target"),
         ]
         .iter()
         .filter_map(|(key, to)| Some((self.0.get(key)?, to)))
@@ -207,6 +216,8 @@ pub struct Plan {
     pub root: PathBuf,
     /// Package that owns the binaries.
     pub package: String,
+    /// Target directory, spelled as cargo passes it to rustc.
+    pub target: PathBuf,
     /// File name of the ZIP.
     pub archive: String,
     /// Binary names and where cargo puts them.
@@ -272,11 +283,14 @@ impl Plan {
             );
         };
         let target = PathBuf::from(text(&meta, "target_directory")?);
-        let release = canonical(&target).unwrap_or(target).join("release");
+        let release = canonical(&target)
+            .unwrap_or_else(|_| target.clone())
+            .join("release");
         let suffix = if host.contains("windows") { ".exe" } else { "" };
         Ok(Self {
             root: root.to_path_buf(),
             package: package.clone(),
+            target,
             archive: format!("{package}-{version}-{host}.zip"),
             binaries: names
                 .iter()
@@ -700,7 +714,10 @@ pub fn run(root: &Path, options: &Options) -> Result<()> {
     let root = canonical(options.root.as_deref().unwrap_or(root))?;
     let policy = Policy::parse(&read(&root.join("dist/release-manifest.toml"))?)?;
     let plan = Plan::detect(&root)?;
-    let machine = Machine::detect(&root)?;
+    let mut machine = Machine::detect(&root)?;
+    machine
+        .0
+        .insert("target", plan.target.to_string_lossy().into_owned());
     if !options.skip_build {
         plan.build(&machine)?;
     }
