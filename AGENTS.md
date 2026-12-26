@@ -9,8 +9,9 @@
 - Keep logic in `gloam-core`; keep the CLI a thin shell. No `unsafe` (forbidden by workspace lint), no `unwrap`/`expect` outside tests.
 - REA is for software you own or are authorized to analyze. See `docs/TOOLS.md`.
 - Do not commit secrets. `.env` is ignored; commit `.env.example` only.
-- gloam only advises, and only in matches against bots. Do not add input to the game, reading of its memory, support for
+- gloam only advises, and during a match only against bots. Do not add input to the game, reading of its memory, live tips for
   matches with people, or anything that hides gloam from detection.
+- `gloam review` may look at every kind of match, because it reads only records of matches that are over. Keep it that way.
 - Facts about the game go into `crates/gloam-core/data/underlords.toml` with their source in `docs/GAME-DATA.md`. Never fill in
   numbers from memory.
 - Account numbers and names of players are never written to disk.
