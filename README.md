@@ -80,14 +80,6 @@ tips. It looks at heroes, stars, price, alliances, level and the tier of carried
 
 ## How it works
 
-```mermaid
-flowchart LR
-    game["Dota Underlords"] -- "match state, 127.0.0.1" --> gloam
-    gloam --> window["Window: tips, board plan, win chance"]
-    gloam --> saved["Saved matches on your PC"]
-    saved -- "training on your GPU" --> gloam
-```
-
 Underlords can send its match state to a program on the same PC. This is an official feature called Game State Integration.
 gloam only listens to it, on `127.0.0.1`. It does not click, read game memory or change game code.
 
