@@ -1,19 +1,42 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+  <img src="docs/images/banner-light.svg" alt="gloam: live tips for Dota Underlords matches against bots, next to the 8x4 board with one hero moved to a better cell" width="100%">
+</picture>
+
 # gloam
 
-![Rust](https://img.shields.io/badge/Rust-2024-D97757) ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-2A5E90) ![License](https://img.shields.io/badge/license-MIT-8A6F52)
+[![CI](https://github.com/dummJo/gloam/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dummJo/gloam/actions/workflows/ci.yml)
+![Rust 2024](https://img.shields.io/badge/Rust-2024-D97757)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-2A5E90)
+[![MIT License](https://img.shields.io/badge/license-MIT-8A6F52)](LICENSE)
 
 Live tips for Dota Underlords matches against bots. You play, gloam explains: a small window on top of the game shows the
 best move, the best cell for every hero, your win chance, and why.
 
-![The gloam window: tips and board plan, win chance per hero, Underlord pick](docs/images/gloam.png)
+[Start](#start) · [What you see](#what-you-see) · [How it works](#how-it-works) · [Account risk](#account-risk) ·
+[After a match](#after-a-match) · [Commands](#commands) · [Contributing](CONTRIBUTING.md)
+
+> [!IMPORTANT]
+> In development. Live tips have not been tested with the real game yet, and there is no release to download.
+> See [known issues](docs/KNOWN-ISSUES.md).
+
+![Three gloam windows: tips and board plan, win chance per hero, Underlord pick](docs/images/gloam.png)
 
 *Made-up matches, not real ones.*
 
-> **Status:** not yet run with the real game, on Windows, or on an NVIDIA card. See `docs/KNOWN-ISSUES.md`.
-
 ## Start
 
-No installer. One file, `gloam.exe`, for 64-bit Windows 10 and 11.
+gloam is one file, `gloam.exe`, for 64-bit Windows 10 and 11. Until there is a release, build it with
+[Rust](https://rustup.rs) 1.97 or newer:
+
+```powershell
+git clone https://github.com/dummJo/gloam
+cd gloam
+cargo build --release --locked -p gloam-cli
+.\target\release\gloam.exe demo
+```
+
+`demo` opens the window with a made-up match, so you can look at it without the game. To use it with Underlords:
 
 1. Run `gloam.exe`. SmartScreen will warn you, because the file is not signed.
 2. Click **Connect Underlords**. This adds one file, `gamestate_integration_gloam.cfg`, to the game's cfg folder.
@@ -57,6 +80,14 @@ tips. It looks at heroes, stars, price, alliances, level and the tier of carried
 
 ## How it works
 
+```mermaid
+flowchart LR
+    game["Dota Underlords"] -- "match state, 127.0.0.1" --> gloam
+    gloam --> window["Window: tips, board plan, win chance"]
+    gloam --> saved["Saved matches on your PC"]
+    saved -- "training on your GPU" --> gloam
+```
+
 Underlords can send its match state to a program on the same PC. This is an official feature called Game State Integration.
 gloam only listens to it, on `127.0.0.1`. It does not click, read game memory or change game code.
 
@@ -65,8 +96,11 @@ else the built-in one. Matches are saved in `%LOCALAPPDATA%\gloam`. They stay on
 
 ## Account risk
 
-Section 4.C of the Steam Subscriber Agreement bans bots and automation. gloam automates nothing, but Valve has not said that
-a helper like this is allowed. **There is no promise that your account is safe.** So gloam has these limits:
+> [!CAUTION]
+> Section 4.C of the Steam Subscriber Agreement bans bots and automation. gloam automates nothing, but Valve has not said
+> that a helper like this is allowed. **There is no promise that your account is safe.**
+
+So gloam has these limits:
 
 - Live tips only in matches against bots. With another real player in the match, gloam gives no tips.
 - `gloam review` works for every match, but only after it is over for you.
@@ -89,50 +123,19 @@ gloam train           train now on the saved matches
 gloam review          look back at finished matches of every kind, ranked too (--last 3 for three in detail)
 ```
 
-## Layout
+## More
 
-```text
-crates/gloam-core     game data, match state, tips, board plan, win chance
-crates/gloam-learn    GPU choice, saved matches, training
-crates/gloam-desktop  window, icons, listener, setup
-crates/gloam-cli      the program `gloam`
-xtask/                repository tooling, run as `cargo xtask`; never shipped
-```
-
-Where the game numbers come from: `docs/GAME-DATA.md`. How to test with the real game: `docs/TESTING.md`.
-
-## Local checks (same as CI)
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --locked
-cargo deny check        # cargo install cargo-deny --locked
-cargo xtask license
-cargo xtask guard
-cargo xtask upstream
-```
-
-`cargo xtask package` builds, scans and zips a release locally. It publishes nothing.
-
-## Language
-
-The program in `crates/` and the tooling in `xtask/` are Rust. `cargo xtask guard` fails on other-language sources,
-build scripts that call compilers, `-sys` dependencies and C bindings (a heuristic, not proof). An exception needs
-written approval from the copyright holder and goes into `rust-guard-allow.toml`. See `docs/LANGUAGE-POLICY.md`.
-
-## Notes
-
-- `rust-version` in `Cargo.toml` is the oldest compiler CI checks; raise it only when you need to.
-- `panic = "abort"` and `strip` in the release profile make smaller binaries but remove backtraces; change them
-  if you need to debug release builds.
-- Do not commit prices or rates, personal data of clients, or credentials: this repository is public.
-- See `docs/TOOLS.md` before using rust-anything or REA, `docs/DISTRIBUTION.md` before publishing a release, and
-  `docs/LANGUAGE-POLICY.md` before adding anything that is not Rust.
+| Document | What is in it |
+| --- | --- |
+| [Game data](docs/GAME-DATA.md) | Where the numbers about heroes, items and alliances come from |
+| [Testing](docs/TESTING.md) | How to test gloam with the real game, step by step |
+| [Known issues](docs/KNOWN-ISSUES.md) | What is not proven or not fixed, and why |
+| [Contributing](CONTRIBUTING.md) | Folder layout, local checks, language rule |
+| [Security](SECURITY.md) | How to report a problem privately |
 
 ## License
 
-MIT License, see `LICENSE`. You may use, copy, change, share and sell the code. Copies keep the line
+MIT License, see [LICENSE](LICENSE). You may use, copy, change, share and sell the code. Copies keep the line
 "Copyright (c) 2026 dummJo" and the license text. There is no warranty. Third-party dependencies keep their own licenses.
 
 gloam is not made or endorsed by Valve. Dota Underlords and Steam are trademarks of Valve.
