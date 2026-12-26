@@ -389,3 +389,92 @@ mod tests {
         assert!(!coach.finished());
     }
 }
+
+#[cfg(test)]
+mod odd_messages {
+    use super::*;
+    use crate::sample;
+    use serde_json::Value;
+
+    /// Small random numbers without a dependency; the same on every run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, sides: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % sides as u64).unwrap()
+        }
+    }
+
+    fn numbers<'v>(value: &'v mut Value, all: &mut Vec<&'v mut Value>) {
+        match value {
+            Value::Number(_) => all.push(value),
+            Value::Array(list) => list.iter_mut().for_each(|v| numbers(v, all)),
+            Value::Object(map) => map.values_mut().for_each(|v| numbers(v, all)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn odd_numbers_never_stop_the_program() {
+        const ODD: [i64; 10] = [
+            0,
+            1,
+            -1,
+            2,
+            9,
+            1000,
+            2_147_483_647,
+            -2_147_483_648,
+            4_294_967_295,
+            i64::MAX,
+        ];
+        let model = |catalog: &Catalog| Model {
+            build: catalog.build.clone(),
+            weights: vec![0.1; 4 + catalog.alliances.len() + catalog.heroes.len()],
+            matches: 30,
+            fights: 300,
+            right: 0.7,
+            simple: 0.6,
+        };
+        let catalog = Catalog::shipped().unwrap();
+        let mut coach = Coach::new(catalog.clone());
+        coach.learn(Some(model(&catalog)));
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+        let samples = [
+            sample::shop(),
+            sample::underlord(),
+            sample::fight(),
+            sample::after_fight(),
+        ]
+        .map(|p| serde_json::to_value(p).unwrap());
+        let (mut read, mut played) = (0, 0);
+        for _ in 0..rounds() {
+            let mut value = samples[dice.roll(4)].clone();
+            let mut all = Vec::new();
+            numbers(&mut value, &mut all);
+            for _ in 0..=dice.roll(4) {
+                let at = dice.roll(all.len());
+                *all[at] = ODD[dice.roll(ODD.len())].into();
+            }
+            let text = value.to_string();
+            let Ok(payload) = Payload::parse(text.as_bytes()) else {
+                continue;
+            };
+            read += 1;
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                coach.update(&payload);
+                let _ = coach.finished();
+                matches!(*coach.view(), View::Playing { .. })
+            }));
+            played += usize::from(done.unwrap_or_else(|_| panic!("stopped by {text}")));
+        }
+        assert!(read > 100 && played > 100, "{read} read, {played} played");
+    }
+
+    fn rounds() -> usize {
+        std::env::var("GLOAM_ROUNDS").map_or(2000, |n| n.parse().unwrap())
+    }
+}

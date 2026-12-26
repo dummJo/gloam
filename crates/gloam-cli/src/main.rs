@@ -29,7 +29,7 @@ struct Args {
     #[arg(long, global = true)]
     gpu: Option<usize>,
     /// Local port the game sends to.
-    #[arg(long, global = true, default_value_t = PORT)]
+    #[arg(long, global = true, default_value_t = PORT, value_parser = clap::value_parser!(u16).range(1..))]
     port: u16,
     #[command(subcommand)]
     command: Option<Command>,

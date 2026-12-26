@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::Catalog;
+use crate::state::PLAYERS;
 
 const RECORD: &str = "CMsgIndividualPostMatchStats:";
 /// Gold left after a lost fight that is worth a remark. A judgment, not measured.
@@ -324,9 +325,12 @@ impl Reader {
     }
 
     fn finish(mut self) -> Option<Record> {
-        self.record.rating = self.before.zip(self.after);
-        (self.blocks.is_empty() && self.record.place > 0 && !self.record.rounds.is_empty())
-            .then_some(self.record)
+        // Numbers that no match can have mean that the log is damaged or has another format.
+        let rating = self.before.zip(self.after);
+        self.record.rating =
+            rating.filter(|(b, a)| [b, a].iter().all(|n| n.abs_diff(0) < 1_000_000));
+        let place = (1..=PLAYERS).contains(&usize::try_from(self.record.place).unwrap_or(0));
+        (self.blocks.is_empty() && place && !self.record.rounds.is_empty()).then_some(self.record)
     }
 }
 
@@ -385,6 +389,23 @@ mod tests {
         assert_eq!(one.score(), (1, 1));
         assert_eq!(one.rounds[1].units, [(7, 2)]);
         assert_eq!(one.fights().map(|(n, _)| n).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn numbers_that_make_no_sense_do_not_stop_the_program() {
+        let odd = log(&round(1, i32::MIN, i32::MAX, &[(-1, u32::MAX)]), u32::MAX).replace(
+            "initial_level_score: 100",
+            "initial_level_score: -2147483648",
+        );
+        assert_eq!(read(&odd), []);
+        let odd = log(&round(1, 0, 0, &[]), 8).replace(
+            "initial_level_score: 100",
+            "initial_level_score: -2147483648",
+        );
+        assert_eq!(read(&odd)[0].rating, None);
+        let mut all = read(&odd);
+        all.extend(read(&odd));
+        assert!(sum_up(&all, &Catalog::shipped().unwrap()).is_some());
     }
 
     #[test]
