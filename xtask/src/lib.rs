@@ -4,6 +4,7 @@
 //! The crate lives outside `crates/` so that plain `cargo build` does not touch it and the packager cannot pick it up.
 
 pub mod guard;
+pub mod icon;
 pub mod license;
 pub mod package;
 pub mod upstream;

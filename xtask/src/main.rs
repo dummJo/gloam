@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use xtask::{guard, license, package, upstream, util};
+use xtask::{guard, icon, license, package, upstream, util};
 
 /// Bad command line. Not clap's usual 2, which `upstream --strict` uses for UNKNOWN.
 const EXIT_USAGE: u8 = 64;
@@ -37,6 +37,8 @@ enum Command {
     Upstream(upstream::Options),
     /// Build, scan and zip a native release locally. Nothing is published.
     Package(package::Options),
+    /// Draw the gloam icon and write gloam.ico and the window icon PNG.
+    Icon(icon::Options),
 }
 
 fn main() -> ExitCode {
@@ -66,6 +68,10 @@ fn main() -> ExitCode {
         Command::Package(options) => match package::run(&root, &options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(&e.context("package refused"), 1),
+        },
+        Command::Icon(options) => match icon::run(&root, &options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(&e.context("icon failed"), 1),
         },
     }
 }
