@@ -36,15 +36,13 @@ written approval from the copyright holder and goes into `rust-guard-allow.toml`
 - `rust-version` in `Cargo.toml` is the oldest compiler CI checks; raise it only when you need to.
 - `panic = "abort"` and `strip` in the release profile make smaller binaries but remove backtraces; change them
   if you need to debug release builds.
-- Do not commit prices or rates, personal data of clients, or credentials, even if the repository is private.
+- Do not commit prices or rates, personal data of clients, or credentials: this repository is public.
 - See `docs/TOOLS.md` before using rust-anything or REA, `docs/DISTRIBUTION.md` before publishing a release, and
   `docs/LANGUAGE-POLICY.md` before adding anything that is not Rust.
 
 ## License
 
-Proprietary: DummVinci Proprietary License (Written Permission Required), see `LICENSE`. Any use needs prior written
-permission from the copyright holder; ask through the contact listed on https://github.com/dummJo, and do not put
-confidential data in public issues. A public repository is visible, not open source. Third-party dependencies keep
-their own licenses. `cargo xtask license` (also run by the tests) fails if the license drifts to MIT.
+MIT License, see `LICENSE`. You may use, copy, change, share and sell the code. Copies keep the line
+"Copyright (c) 2026 dummJo" and the license text. There is no warranty. Third-party dependencies keep their own licenses.
 
 Created from `dummJo/ferrule`.
