@@ -1,6 +1,12 @@
 // Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Puts gloam where a program belongs: a copy of `gloam.exe` in the app folder of the player, and a shortcut with the
-//! icon on the desktop. Nothing else is touched: no registry, no other file on the desktop.
+//! icon on the desktop. Nothing else is touched: nothing is written to the registry (it is only read, to find the desktop),
+//! and no other file on the desktop.
+//!
+//! There is no uninstaller. To remove gloam, delete the `app` folder (`%LOCALAPPDATA%\gloam\app`, or `app` in the folder named
+//! with `--data`) and `Gloam.lnk` on the desktop; the recorded fights and `window.toml` next to it are the player's own and
+//! stay until deleted by hand. Installing again replaces a `Gloam.lnk` that is already on the desktop, whoever made it, and
+//! keeps no copy of it.
 //!
 //! The shortcut is a `.lnk` file written directly (format MS-SHLLINK), so no script, no COM and no `unsafe` is needed.
 //! The shell finds the target through the list of item identifiers, not through the plain path, so the file carries
@@ -9,6 +15,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use crate::Error;
 
@@ -37,16 +44,74 @@ pub fn desktop_candidates(profile: Option<OsString>, onedrive: Option<OsString>)
         .collect()
 }
 
-/// The desktop folder, from the environment of this user.
+/// The folder the system itself names as the desktop of this user, as it keeps it in the registry (a plain
+/// `%USERPROFILE%\Desktop`, or the one `OneDrive` took over). `None` where there is no such answer.
+fn shell_desktop() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let reg = PathBuf::from(std::env::var_os("SystemRoot")?)
+        .join("System32")
+        .join("reg.exe");
+    let mut ask = Command::new(reg);
+    ask.args([
+        "query",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        "/v",
+        "Desktop",
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // No console window may flash up; gloam is a program with a window.
+        ask.creation_flags(0x0800_0000);
+    }
+    let output = ask.output().ok().filter(|o| o.status.success())?;
+    desktop_from_registry(&String::from_utf8_lossy(&output.stdout), |name| {
+        std::env::var_os(name)
+    })
+}
+
+/// The desktop folder in the output of `reg query ... /v Desktop`: a line `Desktop  REG_EXPAND_SZ  %USERPROFILE%\Desktop`
+/// whose `%NAME%` parts are filled in from `var`. `None` when there is no such line or a name is unknown.
+fn desktop_from_registry(output: &str, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let value = output.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("Desktop")?.trim_start();
+        let rest = rest
+            .strip_prefix("REG_EXPAND_SZ")
+            .or_else(|| rest.strip_prefix("REG_SZ"))?;
+        Some(rest.trim())
+    })?;
+    let mut path = OsString::new();
+    let mut parts = value.split('%');
+    path.push(parts.next()?);
+    while let Some(name) = parts.next() {
+        // A name is between two percent signs; a lone one is plain text.
+        if let Some(after) = parts.next() {
+            path.push(var(name)?);
+            path.push(after);
+        } else {
+            path.push("%");
+            path.push(name);
+        }
+    }
+    let path = PathBuf::from(path);
+    path.is_absolute().then_some(path)
+}
+
+/// The desktop folder: where the system says it is, then the usual places of this user.
 ///
 /// # Errors
 ///
-/// Returns [`Error::File`] when none of the usual places exists. Name the folder yourself then.
+/// Returns [`Error::File`] when none of them exists. Name the folder yourself then.
 pub fn desktop() -> Result<PathBuf, Error> {
-    let found = desktop_candidates(
-        std::env::var_os("USERPROFILE"),
-        std::env::var_os("OneDrive"),
-    );
+    let found: Vec<PathBuf> = shell_desktop()
+        .into_iter()
+        .chain(desktop_candidates(
+            std::env::var_os("USERPROFILE"),
+            std::env::var_os("OneDrive"),
+        ))
+        .collect();
     found
         .iter()
         .find(|dir| dir.is_dir())
@@ -58,7 +123,8 @@ pub fn desktop() -> Result<PathBuf, Error> {
 }
 
 /// Copy `from` (the running program) to `folder`, and make the shortcut in `desktop`. Running it again is safe: the
-/// copy and the shortcut are replaced, and only those two files are written.
+/// copy and the shortcut are replaced, and only those two files are written. A `Gloam.lnk` that is already there is
+/// replaced without a copy. A relative `folder` is made absolute first.
 ///
 /// # Errors
 ///
@@ -68,6 +134,10 @@ pub fn install(from: &Path, folder: &Path, desktop: &Path) -> Result<Installed, 
     if !desktop.is_dir() {
         return Err(Error::file(desktop, &"the desktop folder does not exist"));
     }
+    // A shortcut to a relative path (from `--data some\folder`) would point nowhere once it is started from the
+    // desktop, and has no identifier list; the app folder is given in full.
+    let folder = std::path::absolute(folder).map_err(|e| Error::file(folder, &e))?;
+    let folder = folder.as_path();
     fs::create_dir_all(folder).map_err(|e| Error::file(folder, &e))?;
     let exe = folder.join(EXE);
     let same = matches!((fs::canonicalize(from), fs::canonicalize(&exe)), (Ok(a), Ok(b)) if a == b);
@@ -351,6 +421,83 @@ mod tests {
         install(&done.exe, &folder, &desktop).unwrap();
         assert_eq!(fs::read(&done.exe).unwrap(), b"newer");
         assert!(!folder.join("gloam.exe.new").exists());
+    }
+
+    #[test]
+    fn a_relative_app_folder_gives_a_shortcut_with_a_full_target() {
+        // A folder named from the current directory, as `--data some\folder` gives.
+        let here = tempfile::tempdir_in(".").unwrap();
+        let name = here.path().file_name().unwrap().to_owned();
+        let from = here.path().join("gloam.exe");
+        fs::write(&from, b"program").unwrap();
+        let desktop = tempfile::tempdir().unwrap();
+        let relative = Path::new(".").join(&name).join("app");
+        assert!(relative.is_relative());
+
+        let done = install(&from, &relative, desktop.path()).unwrap();
+        assert!(done.exe.is_absolute(), "{}", done.exe.display());
+        assert!(done.exe.ends_with(Path::new(&name).join("app").join(EXE)));
+        let (_, found) = strings(&fs::read(&done.shortcut).unwrap());
+        assert!(Path::new(&found[2]).is_absolute(), "{}", found[2]);
+        assert_eq!(Path::new(&found[2]), done.exe);
+        assert_eq!(fs::read(&done.exe).unwrap(), b"program");
+    }
+
+    #[test]
+    fn an_existing_shortcut_is_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let from = root.path().join("gloam.exe");
+        fs::write(&from, b"program").unwrap();
+        let desktop = root.path().join("Desktop");
+        fs::create_dir_all(&desktop).unwrap();
+        fs::write(desktop.join(SHORTCUT), b"somebody else's").unwrap();
+        install(&from, &root.path().join("app"), &desktop).unwrap();
+        assert_ne!(
+            fs::read(desktop.join(SHORTCUT)).unwrap(),
+            b"somebody else's"
+        );
+    }
+
+    #[test]
+    fn the_desktop_the_registry_names_is_read_with_its_variables_filled_in() {
+        let var = |name: &str| match name {
+            "USERPROFILE" => Some(OsString::from(r"C:\Users\a")),
+            "OneDrive" => Some(OsString::from(r"C:\Users\a\OneDrive - Firm")),
+            _ => None,
+        };
+        let plain = "\r\nHKEY_CURRENT_USER\\Software\\X\r\n    Desktop    REG_EXPAND_SZ    %USERPROFILE%\\Desktop\r\n\r\n";
+        assert_eq!(
+            desktop_from_registry(plain, var),
+            Some(PathBuf::from(r"C:\Users\a\Desktop"))
+        );
+        let moved = "    Desktop    REG_EXPAND_SZ    %OneDrive%\\Desktop";
+        assert_eq!(
+            desktop_from_registry(moved, var),
+            Some(PathBuf::from(r"C:\Users\a\OneDrive - Firm\Desktop"))
+        );
+        let fixed = "    Desktop    REG_SZ    D:\\Mine\\Desktop";
+        assert_eq!(
+            desktop_from_registry(fixed, var),
+            Some(PathBuf::from(r"D:\Mine\Desktop"))
+        );
+        // Another value, an unknown variable, a path that is not full, and a lone percent sign give nothing or text.
+        assert_eq!(
+            desktop_from_registry("    Music    REG_SZ    D:\\M", var),
+            None
+        );
+        assert_eq!(
+            desktop_from_registry("    Desktop    REG_EXPAND_SZ    %Nope%\\Desktop", var),
+            None
+        );
+        assert_eq!(
+            desktop_from_registry("    Desktop    REG_SZ    Desktop", var),
+            None
+        );
+        assert_eq!(
+            desktop_from_registry(r"    Desktop    REG_SZ    D:\100%", var),
+            Some(PathBuf::from(r"D:\100%"))
+        );
+        assert_eq!(desktop_from_registry("", var), None);
     }
 
     #[test]

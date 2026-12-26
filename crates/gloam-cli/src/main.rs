@@ -3,8 +3,12 @@
 //!
 //! On Windows gloam is a program with a window: a double click opens no console. Where there is nothing to print to, what
 //! the player has to see (a taken port, a failed install) is shown in a small window, and the error is also kept in
-//! `last-error.txt` in the data folder. Commands that print (`gpu`, `train`, `setup`) show their output only when it is
-//! redirected, for example `gloam gpu > gpu.txt`; `--no-window` prints errors and results instead of opening a window.
+//! `last-error.txt` in the data folder.
+//!
+//! A program with a window has no console, so nothing it prints reaches a terminal. What `gpu`, `train` and `setup`
+//! print, and their errors (they open no message window), are seen only when redirected, for example `gloam gpu > gpu.txt`
+//! or `gloam setup > setup.txt 2>&1`. `--no-window` only keeps the message window from opening; it does not give back a
+//! console.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 use std::fmt::Write as _;
@@ -38,7 +42,7 @@ struct Args {
     /// Local port the game sends to.
     #[arg(long, global = true, default_value_t = PORT)]
     port: u16,
-    /// Print errors and results instead of showing them in a window (for scripts).
+    /// Do not open the message window for errors and results (for scripts). Output still needs redirecting.
     #[arg(long, global = true)]
     no_window: bool,
     #[command(subcommand)]
@@ -52,6 +56,7 @@ enum Command {
     /// Show the window with a made-up match. Records nothing.
     Demo,
     /// Copy gloam.exe to the app folder (next to the data folder) and put a shortcut with the icon on the desktop.
+    /// An existing Gloam.lnk is replaced. To uninstall, delete the app folder and Gloam.lnk.
     Install {
         /// Desktop folder, if gloam does not find it.
         #[arg(long)]
