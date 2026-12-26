@@ -120,7 +120,7 @@ gloam demo            made-up match, no game needed, nothing saved
 gloam setup           same as the Connect button (--remove to undo)
 gloam gpu             list the GPUs, their speed, and the one in use
 gloam train           train now on the saved matches
-gloam review          look back at finished matches of every kind, ranked too (--last 3 for three in detail)
+gloam review          look back at finished matches, ranked too (--last 3 for details)
 ```
 
 ## More
