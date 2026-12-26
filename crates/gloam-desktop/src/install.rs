@@ -223,11 +223,22 @@ fn put(out: &mut Vec<u8>, value: usize) {
     out.extend_from_slice(&u32::try_from(value).unwrap_or(u32::MAX).to_le_bytes());
 }
 
+/// The folder part of a Windows path, cut on the text itself: `Path::parent` only knows the separators of the system
+/// it runs on, and a shortcut is a Windows file whichever system writes it. The root keeps its separator.
+fn folder_of(path: &str) -> &str {
+    match path.rfind(['\\', '/']) {
+        Some(0) => &path[..1],
+        Some(at) if path[..at].ends_with(':') => &path[..=at],
+        Some(at) => &path[..at],
+        None => "",
+    }
+}
+
 /// A shortcut to `target` that starts in its folder and shows its first icon.
 #[must_use]
 pub fn link(target: &Path, description: &str) -> Vec<u8> {
     let path = target.to_string_lossy();
-    let folder = target.parent().map(|p| p.to_string_lossy().into_owned());
+    let folder = folder_of(&path);
     // Header: size, the class of a link, flags, then times, size and icon number that stay empty.
     let mut out = Vec::new();
     put(&mut out, 0x4C);
@@ -285,7 +296,7 @@ pub fn link(target: &Path, description: &str) -> Vec<u8> {
     out.extend_from_slice(&[0, 0]);
     // Strings: name, working folder, icon.
     counted(&mut out, description);
-    counted(&mut out, folder.as_deref().unwrap_or_default());
+    counted(&mut out, folder);
     counted(&mut out, &path);
     put(&mut out, 0); // end of the extra data
     out
@@ -326,6 +337,16 @@ mod tests {
         assert_eq!(dword(bytes, at), 0, "the extra data ends at once");
         assert_eq!(at + 4, bytes.len(), "nothing follows");
         (flags, found)
+    }
+
+    #[test]
+    fn the_folder_of_a_path_is_cut_at_the_last_separator_of_either_kind() {
+        assert_eq!(folder_of(r"C:\a\b\gloam.exe"), r"C:\a\b");
+        assert_eq!(folder_of("C:/a/gloam.exe"), "C:/a");
+        assert_eq!(folder_of("C:\\gloam.exe"), "C:\\");
+        assert_eq!(folder_of("/gloam.exe"), "/");
+        assert_eq!(folder_of("gloam.exe"), "");
+        assert_eq!(folder_of(r"C:\Zoë\gloam.exe"), r"C:\Zoë");
     }
 
     #[test]
