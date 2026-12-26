@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Finds the best GPU and trains the win predictor on it, from the fights gloam has recorded.
 
 pub mod gpu;

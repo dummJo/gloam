@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! A made-up match against AI opponents, for the demo and the tests. Not a recording of the game.
 
 use crate::feed::{

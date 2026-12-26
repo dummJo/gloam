@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Recommendations with their reasons. The points are rules of thumb, not measured win rates; only the reason that names
 //! a win chance comes from fights gloam has seen.
 

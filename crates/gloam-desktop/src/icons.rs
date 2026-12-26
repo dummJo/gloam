@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Mini icons of the heroes and Underlords: original drawings, kept as a few strokes each in `data/icons.toml`.
 
 use std::collections::BTreeMap;

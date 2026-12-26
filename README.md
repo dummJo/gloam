@@ -1,6 +1,6 @@
 # gloam
 
-![Rust](https://img.shields.io/badge/Rust-2024-D97757) ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-2A5E90) ![License](https://img.shields.io/badge/license-proprietary-8A6F52)
+![Rust](https://img.shields.io/badge/Rust-2024-D97757) ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-2A5E90) ![License](https://img.shields.io/badge/license-MIT-8A6F52)
 
 Live tips for Dota Underlords matches against bots. You play, gloam explains: a small window on top of the game shows the
 best move, the best cell for every hero, your win chance, and why.
@@ -118,15 +118,15 @@ written approval from the copyright holder and goes into `rust-guard-allow.toml`
 - `rust-version` in `Cargo.toml` is the oldest compiler CI checks; raise it only when you need to.
 - `panic = "abort"` and `strip` in the release profile make smaller binaries but remove backtraces; change them
   if you need to debug release builds.
-- Do not commit prices or rates, personal data of clients, or credentials, even if the repository is private.
+- Do not commit prices or rates, personal data of clients, or credentials: this repository is public.
 - See `docs/TOOLS.md` before using rust-anything or REA, `docs/DISTRIBUTION.md` before publishing a release, and
   `docs/LANGUAGE-POLICY.md` before adding anything that is not Rust.
 
 ## License
 
-Proprietary: DummVinci Proprietary License (Written Permission Required), see `LICENSE`. Any use needs prior written
-permission from the copyright holder; ask through the contact listed on https://github.com/dummJo, and do not put
-confidential data in public issues. A public repository is visible, not open source. Third-party dependencies keep
-their own licenses. `cargo xtask license` (also run by the tests) fails if the license drifts to MIT.
+MIT License, see `LICENSE`. You may use, copy, change, share and sell the code. Copies keep the line
+"Copyright (c) 2026 dummJo" and the license text. There is no warranty. Third-party dependencies keep their own licenses.
+
+gloam is not made or endorsed by Valve. Dota Underlords and Steam are trademarks of Valve.
 
 Created from `dummJo/ferrule`.

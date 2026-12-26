@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! What the game sends. Only the fields gloam uses; no player names, and account numbers are never written back out.
 
 use serde::{Deserialize, Serialize};

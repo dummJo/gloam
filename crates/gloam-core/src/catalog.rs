@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Facts about the game: heroes, alliances, items and the AI opponents.
 
 use std::collections::{BTreeMap, BTreeSet};

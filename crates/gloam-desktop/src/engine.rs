@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Connects the listener, the coach and the training. The window only reads from here.
 
 use std::sync::mpsc::{Receiver, Sender, channel};

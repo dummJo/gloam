@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! The window on top of the game, in the `DummVinci` codex style: parchment, iron-gall ink, hairlines and a ruler.
 
 use std::collections::BTreeMap;

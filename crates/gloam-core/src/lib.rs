@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Match state, the AI-only gate and the recommendations. No GPU, no network and no window.
 //!
 //! The game itself sends its state (Game State Integration). [`feed`] reads it, [`state`] keeps it, [`advise`] turns it

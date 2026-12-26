@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Receives the messages of the game. Only this computer can connect, and web pages are turned away.
 
 use std::io::{self, BufRead as _, BufReader, Read, Write as _};

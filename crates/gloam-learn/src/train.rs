@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Training: logistic regression whose matrix products run on the GPU.
 //!
 //! A new model is only handed out if it predicts matches it has never seen clearly better than "the more expensive board

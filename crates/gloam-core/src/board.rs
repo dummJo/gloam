@@ -1,4 +1,4 @@
-// Copyright (c) 2026 dummJo / DummVinci. All rights reserved. See LICENSE and NOTICE.
+// Copyright (c) 2026 dummJo / DummVinci. MIT licensed, see LICENSE and NOTICE.
 //! Where every hero should stand. Cells are named like on a chess board: columns A to H from the left, rows 1 (back) to
 //! 4 (facing the opponent).
 //!
