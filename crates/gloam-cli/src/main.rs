@@ -19,7 +19,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use gloam_core::catalog::Catalog;
 use gloam_core::review::{self, Outcome as Fought, Record};
 use gloam_core::sample;
@@ -50,12 +50,27 @@ struct Args {
     command: Option<Command>,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum DemoScene {
+    Shop,
+    Underlord,
+    Fight,
+    AfterFight,
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Open the window and wait for the game (the default).
     Run,
     /// Show the window with a made-up match. Records nothing.
-    Demo,
+    Demo {
+        /// Save a screenshot of a synthetic match as a new PPM image and close.
+        #[arg(long)]
+        screenshot: Option<PathBuf>,
+        /// Choose a synthetic screenshot scene; the default is the shop.
+        #[arg(long, value_enum, requires = "screenshot")]
+        scene: Option<DemoScene>,
+    },
     /// Copy gloam.exe to the app folder (next to the data folder) and put a shortcut with the icon on the desktop.
     /// An existing Gloam.lnk is replaced. To uninstall, delete the app folder and Gloam.lnk.
     Install {
@@ -101,7 +116,12 @@ fn main() -> Result<()> {
             window,
             data.as_deref(),
         ),
-        Some(Command::Demo) => report(demo(), "Cannot start", window, data.as_deref()),
+        Some(Command::Demo { screenshot, scene }) => report(
+            demo(screenshot, scene),
+            "Cannot start",
+            window,
+            data.as_deref(),
+        ),
         Some(Command::Install { desktop }) => report(
             install_here(args.data, desktop, window),
             "Not installed",
@@ -195,7 +215,7 @@ fn run(data: Option<PathBuf>, gpu: Option<usize>, port: u16) -> Result<()> {
     let engine = Engine::new(Catalog::shipped()?);
     println!("gloam listens on 127.0.0.1:{port}. Close the window to stop.");
     let shared = Arc::clone(&engine);
-    popout::open(engine, Some(port), Some(settings), move |repaint| {
+    popout::open(engine, Some(port), Some(settings), None, move |repaint| {
         let again = Arc::clone(&repaint);
         shared.learn(store, gpu, move || again());
         thread::spawn(move || {
@@ -209,10 +229,21 @@ fn run(data: Option<PathBuf>, gpu: Option<usize>, port: u16) -> Result<()> {
     Ok(())
 }
 
-fn demo() -> Result<()> {
+fn demo(screenshot: Option<PathBuf>, scene: Option<DemoScene>) -> Result<()> {
     let engine = Engine::new(Catalog::shipped()?);
+    if screenshot.is_some() {
+        let payload = match scene.unwrap_or(DemoScene::Shop) {
+            DemoScene::Shop => sample::shop(),
+            DemoScene::Underlord => sample::underlord(),
+            DemoScene::Fight => sample::fight(),
+            DemoScene::AfterFight => sample::after_fight(),
+        };
+        engine.take(&payload);
+        popout::open(engine, None, None, screenshot, |_| {})?;
+        return Ok(());
+    }
     let shared = Arc::clone(&engine);
-    popout::open(engine, None, None, move |repaint| {
+    popout::open(engine, None, None, None, move |repaint| {
         thread::spawn(move || {
             loop {
                 for (payload, seconds) in [

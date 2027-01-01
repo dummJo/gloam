@@ -458,13 +458,16 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n")
             + "\n";
-        assert!(read(&missing_mode).is_empty());
+        assert_eq!(read(&missing_mode), []);
         let empty_mode = complete.replace("k_EDACMatchMode_Ranked", "k_EDACMatchMode_");
-        assert!(read(&empty_mode).is_empty());
+        assert_eq!(read(&empty_mode), []);
         let after_place = complete.split("  events {").next().unwrap();
-        assert!(read(after_place).is_empty());
+        assert_eq!(read(after_place), []);
         let truncated_mode = complete.split("k_EDACMatchMode_Ranked").next().unwrap();
-        assert!(read(&(truncated_mode.to_owned() + "k_EDACMatchMode_Rank")).is_empty());
+        assert_eq!(
+            read(&(truncated_mode.to_owned() + "k_EDACMatchMode_Rank")),
+            []
+        );
     }
 
     #[test]

@@ -2,8 +2,9 @@
 //! The window on top of the game, in the `DummVinci` codex style: parchment, iron-gall ink, hairlines and a ruler.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -188,6 +189,32 @@ struct Popout {
     moves: u8,
     /// Title that the window has now.
     titled: String,
+    /// Synthetic demo capture only; the live game path never supplies this.
+    capture: Option<(PathBuf, CaptureResult)>,
+    capture_at: Instant,
+}
+
+type CaptureResult = Arc<Mutex<Option<Result<(), String>>>>;
+
+fn write_demo_capture(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    write!(
+        &mut file,
+        "P6\n{} {}\n255\n",
+        image.resolution()[0],
+        image.resolution()[1]
+    )
+    .map_err(|e| e.to_string())?;
+    let rgb: Vec<_> = image
+        .pixels()
+        .iter()
+        .flat_map(|p| [p.r(), p.g(), p.b()])
+        .collect();
+    file.write_all(&rgb).map_err(|e| e.to_string())
 }
 
 /// Open the window and stay in it until it is closed. Without a `port` it is a demo. `file` keeps the settings of the window; without one nothing is
@@ -200,8 +227,17 @@ pub fn open(
     engine: Arc<Engine>,
     port: Option<u16>,
     file: Option<PathBuf>,
+    demo_capture: Option<PathBuf>,
     start: impl FnOnce(Arc<dyn Fn() + Send + Sync>) + 'static,
 ) -> Result<(), Error> {
+    if port.is_some() && demo_capture.is_some() {
+        return Err(Error::Window(
+            "Capture is available only in synthetic demo mode.".into(),
+        ));
+    }
+    let result: CaptureResult = Arc::new(Mutex::new(None));
+    let capture = demo_capture.map(|path| (path, Arc::clone(&result)));
+    let must_capture = capture.is_some();
     let fonts = fonts()?;
     let icons = Icons::shipped()?;
     let settings = match file.as_deref().map(Settings::load) {
@@ -252,10 +288,19 @@ pub fn open(
                 in_sight: false,
                 moves: 0,
                 titled: TITLE.into(),
+                capture,
+                capture_at: Instant::now(),
             }))
         }),
     )
-    .map_err(|e| Error::Window(e.to_string()))
+    .map_err(|e| Error::Window(e.to_string()))?;
+    if must_capture {
+        let saved = result.lock().unwrap_or_else(PoisonError::into_inner).take();
+        return saved
+            .ok_or_else(|| Error::Window("Demo closed before capture completed.".into()))?
+            .map_err(Error::Window);
+    }
+    Ok(())
 }
 
 /// The icon of the window and the taskbar. The same drawing is in the program file as its icon, see `gloam-cli`.
@@ -407,6 +452,22 @@ impl eframe::App for Popout {
         });
         self.name_window(ui.ctx(), &view);
         self.apply(ui.ctx(), &before);
+        if self.capture.is_some() {
+            if self.capture_at.elapsed() >= Duration::from_millis(700)
+                && matches!(*view, View::Playing { .. })
+                && let Some((path, result)) = self.capture.take()
+            {
+                let ctx = ui.ctx().clone();
+                ui.ctx().request_screenshot(move |image| {
+                    let saved = write_demo_capture(&path, &image);
+                    *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(saved);
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                    ctx.request_repaint();
+                });
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(120));
+            }
+        }
         // Nothing moves by itself; new messages ask for a repaint. This only covers a missed one.
         ui.ctx().request_repaint_after(Duration::from_secs(2));
     }
@@ -650,11 +711,15 @@ impl Popout {
         if shop.is_empty() {
             return;
         }
-        ui.label(
-            RichText::new("Shop: click a hero to see your win chance")
-                .small()
-                .color(inks.muted),
-        );
+        let instruction = if shop
+            .iter()
+            .any(|(_, pick)| pick.next.is_some() || pick.all.is_some())
+        {
+            "Shop: compare board fit and estimated win chance"
+        } else {
+            "Shop: select a hero to compare board fit"
+        };
+        ui.label(RichText::new(instruction).small().color(inks.muted));
         ui.columns(shop.len().max(5), |columns| {
             for (ui, (name, pick)) in columns.iter_mut().zip(shop) {
                 let key = (pick.place, pick.hero);
@@ -1091,6 +1156,18 @@ fn ruler(ui: &mut Ui, inks: &Inks) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_capture_writes_rgb_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("demo.ppm");
+        let image = egui::ColorImage::filled([1, 1], Color32::from_rgb(23, 42, 77));
+        write_demo_capture(&path, &image).unwrap();
+        let pixels = std::fs::read(&path).unwrap();
+        assert_eq!(pixels, b"P6\n1 1\n255\n\x17\x2a\x4d");
+        assert!(write_demo_capture(&path, &image).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), pixels);
+    }
 
     #[test]
     fn the_window_icon_is_the_shipped_drawing() {

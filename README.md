@@ -28,7 +28,7 @@ Build the development branch on 64-bit Windows with [Rust](https://rustup.rs) 1.
 cargo build --release --locked -p gloam-cli
 ```
 
-The executable is `target\release\gloam.exe`. Try the demo without installing or running the game:
+The executable is `target\release\gloam.exe`. Try the demo without installing or running the game. For visual QA, `gloam demo --screenshot demo.ppm` captures only the synthetic app viewport and closes; it never reads the desktop or a live match. Choose another sample with `--scene underlord`, `fight`, or `after-fight`:
 
 ```powershell
 .\target\release\gloam.exe demo

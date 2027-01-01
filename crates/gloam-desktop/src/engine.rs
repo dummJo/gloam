@@ -362,7 +362,7 @@ mod tests {
         let text = serde_json::to_vec(&sample::shop()).unwrap();
         engine.receive(Ok(&text));
         assert!(matches!(*engine.live_view(), View::Playing { .. }));
-        *lock(&engine.last_state) = Some(Instant::now() - Duration::from_secs(26));
+        *lock(&engine.last_state) = Instant::now().checked_sub(Duration::from_secs(26));
         assert!(matches!(*engine.live_view(), View::Quiet { .. }));
         engine.receive(Ok(b"{}"));
         assert!(matches!(*engine.live_view(), View::Quiet { .. }));

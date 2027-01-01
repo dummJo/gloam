@@ -435,7 +435,7 @@ mod tests {
         // The same match may now present a bot replacement or an ambiguous replay.
         m.update(&sample::shop());
         assert_eq!(m.gate(), Gate::Refused);
-        assert!(m.update(&sample::after_fight()).fights.is_empty());
+        assert_eq!(m.update(&sample::after_fight()).fights, []);
         assert_eq!(m.gate(), Gate::Refused);
     }
 
@@ -550,7 +550,8 @@ mod tests {
         primed.update(&sample::fight());
         for mut m in [Match::default(), primed] {
             let news = m.update(&both);
-            assert!(!news.new_match && news.fights.is_empty());
+            assert!(!news.new_match);
+            assert_eq!(news.fights, []);
             assert_eq!(m.gate(), Gate::Refused);
             assert_eq!(m.players().count(), 0);
         }
