@@ -4,10 +4,9 @@ Things found in review that are not fixed, or fixed only in part, with the reaso
 is only suspected.
 
 
-## Never run with the real game
+## Real-game validation remains open
 
-Fact: everything so far ran on Linux with made-up matches and a software GPU. Not proven: Windows, an NVIDIA card, and a
-real Underlords match. These points can fail first:
+Earlier development tests ran on Linux with made-up matches and a software GPU. Real Underlords integration remains unverified. These points can fail first:
 
 - The cfg file follows the format of other Valve games. That Underlords accepts it as written is an assumption, and so is
   whether the launch option `-gamestateintegration` is needed.
@@ -71,3 +70,15 @@ only after checking by hand).
 
 `1.0.0-rc.1` compares equal to `1.0.0`. Harmless today (crates.io `max_stable_version` and npm `latest` are stable
 releases) but wrong if a pin is ever set to a pre-release.
+
+## Integration hardening (2027-01-01)
+
+- Evidence of multiple humans in the current state or incoming payload quarantines the entire payload and closes
+  the live gate for the process. A guessed match boundary is not proof of a new match. This intentionally favors
+  false refusal over advice during a human match; only reopen Gloam after the match is over and a bot match begins.
+- A damaged message or 25-second gap hides old advice. Reconnection requires a fresh roster before tips return.
+  Empty heartbeats do not refresh advice. The threshold is a design choice based on the configured 10-second
+  heartbeat; real-game cadence has not been verified.
+- Review skips incomplete records missing either mode field or a complete line. The final log format is not an
+  authenticated end marker; a truncated record that already contains all required fields may still be indistinguishable.
+- The logged level score is not a verified MMR metric. No MMR estimate is shown.

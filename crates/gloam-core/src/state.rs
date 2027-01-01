@@ -155,11 +155,16 @@ pub struct Match {
     players: BTreeMap<u32, Player>,
     mine: Option<Private>,
     pending: BTreeMap<u32, Pending>,
+    // No trusted match identifier exists. Once another human is observed, the session stays closed.
+    refused: bool,
 }
 
 impl Match {
     /// Take in a message.
     pub fn update(&mut self, payload: &Payload) -> News {
+        if self.quarantine(payload) {
+            return News::default();
+        }
         let mut all = News::default();
         for block in &payload.block {
             let news = self.step(block);
@@ -169,9 +174,56 @@ impl Match {
         all
     }
 
+    /// Check all blocks before issuing advice or recording fights. Ambiguous resets cannot clear a refusal.
+    pub fn quarantine(&mut self, payload: &Payload) -> bool {
+        self.observe_people(payload.block.iter().flat_map(|block| {
+            block
+                .data
+                .iter()
+                .filter_map(|entry| entry.public_player_state.as_ref())
+        }))
+    }
+
+    fn observe_people<'a>(&mut self, incoming: impl Iterator<Item = &'a Player>) -> bool {
+        if self.refused {
+            return true;
+        }
+        let people: BTreeSet<_> = self
+            .players
+            .values()
+            .filter(|p| p.is_human_player == Some(true) || p.account_id.unwrap_or(0) != 0)
+            .map(|p| p.player_slot)
+            .chain(
+                incoming
+                    .filter(|p| p.is_human_player == Some(true) || p.account_id.unwrap_or(0) != 0)
+                    .map(|p| p.player_slot),
+            )
+            .collect();
+        if people.len() > 1 {
+            self.refused = true;
+            self.discard_live_state();
+        }
+        self.refused
+    }
+
+    /// Clear state after an interrupted feed; do not clear a refusal.
+    pub fn discard_live_state(&mut self) {
+        self.players.clear();
+        self.mine = None;
+        self.pending.clear();
+    }
+
     /// Take in one block. A message can hold several, oldest first, each with its own state of the players.
     pub fn step(&mut self, block: &Block) -> News {
         let mut news = News::default();
+        if self.observe_people(
+            block
+                .data
+                .iter()
+                .filter_map(|entry| entry.public_player_state.as_ref()),
+        ) {
+            return news;
+        }
         let entries = || block.data.iter();
         let players = || entries().filter_map(|e| e.public_player_state.as_ref());
         if players().any(|p| {
@@ -179,7 +231,7 @@ impl Match {
                 .get(&p.player_slot)
                 .is_some_and(|old| p.starts_new_match(old))
         }) {
-            *self = Self::default();
+            self.discard_live_state();
             news.new_match = true;
         }
         let mut started = BTreeSet::new();
@@ -265,9 +317,12 @@ impl Match {
         }
     }
 
-    /// Whether gloam gives advice. A second person closes the gate for the whole match.
+    /// Whether gloam gives advice. Evidence of a second person closes the gate for the session.
     #[must_use]
     pub fn gate(&self) -> Gate {
+        if self.refused {
+            return Gate::Refused;
+        }
         let seen = self.players.len();
         let people = self
             .players
@@ -368,6 +423,23 @@ mod tests {
     }
 
     #[test]
+    fn refusal_survives_an_ambiguous_reset_and_fresh_bot_snapshot() {
+        let mut m = open();
+        let mut human = sample::shop();
+        edit(&mut human, 6, |p| {
+            p.is_human_player = Some(true);
+            p.account_id = Some(99);
+        });
+        m.update(&human);
+        assert_eq!(m.gate(), Gate::Refused);
+        // The same match may now present a bot replacement or an ambiguous replay.
+        m.update(&sample::shop());
+        assert_eq!(m.gate(), Gate::Refused);
+        assert!(m.update(&sample::after_fight()).fights.is_empty());
+        assert_eq!(m.gate(), Gate::Refused);
+    }
+
+    #[test]
     fn unknown_or_missing_players_keep_the_gate_shut() {
         let mut payload = sample::shop();
         edit(&mut payload, 6, |p| p.is_human_player = None);
@@ -464,8 +536,8 @@ mod tests {
     }
 
     #[test]
-    fn two_matches_in_one_message_are_told_apart() {
-        let mut both = sample::shop();
+    fn a_mixed_payload_is_quarantined_before_any_block_is_processed() {
+        let mut both = sample::after_fight();
         let mut next = sample::shop();
         for slot in 1..=8 {
             edit(&mut next, slot, |p| {
@@ -474,9 +546,13 @@ mod tests {
             });
         }
         both.block.extend(next.block);
-        for mut m in [Match::default(), open()] {
-            assert!(m.update(&both).new_match);
+        let mut primed = open();
+        primed.update(&sample::fight());
+        for mut m in [Match::default(), primed] {
+            let news = m.update(&both);
+            assert!(!news.new_match && news.fights.is_empty());
             assert_eq!(m.gate(), Gate::Refused);
+            assert_eq!(m.players().count(), 0);
         }
     }
 

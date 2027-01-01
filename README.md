@@ -8,7 +8,7 @@
 Gloam is an independent companion for Dota Underlords. The development build summarizes finished matches from `console.log`. The post-match record format has been checked only on Ranked Turbo logs. Live advice is designed for matches against bots and has not been tested with the real game.
 
 > [!IMPORTANT]
-> `main` still builds a placeholder that prints a greeting. It does not include the demo, match review, or live advice. There is no release binary yet; use the development branch below to build the app.
+> This integration branch contains advisor, post-match review and the Windows desktop app. The demo uses synthetic data; real-game integration and win-rate improvement are not established. The upstream main branch is not changed by this local work.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-dark.svg">
@@ -24,8 +24,7 @@ Gloam is an independent companion for Dota Underlords. The development build sum
 Build the development branch on 64-bit Windows with [Rust](https://rustup.rs) 1.97 or newer:
 
 ```powershell
-git clone --branch dummvinci/awesome-einstein-13br4s https://github.com/dummJo/gloam
-cd gloam
+# Run from the integrated checkout.
 cargo build --release --locked -p gloam-cli
 ```
 
@@ -42,18 +41,20 @@ To review finished matches:
 .\target\release\gloam.exe review --last 3
 ```
 
-Review reads `console.log` and up to three rotated copies in Underlords' `game\dac` folder. It writes nothing and skips records it does not recognize. If it cannot find the game, pass the game folder with `--game`.
+Review reads `console.log` and up to three rotated copies in Underlords' `game\dac` folder. It writes nothing, counts only supported complete post-match records and does not estimate MMR. If it cannot find the game, pass the game folder with `--game`. On Windows, redirect CLI output to a file because the graphical executable does not open a console.
+
+Run `gloam.exe install` to copy the executable and create a desktop shortcut; no install is required for the demo. `gloam.exe setup --remove` removes only Gloam's game-state configuration. Live tips are hidden after a 25-second feed gap or a damaged message until fresh match data is verified.
 
 ## Account risk
 
 > [!CAUTION]
 > Valve has not said that a helper like Gloam is allowed. Gloam cannot promise your account is safe. Read sections 4.B (Cheating) and 4.C (Automation) of the [Steam Subscriber Agreement](https://store.steampowered.com/subscriber_agreement/).
 
-Gloam does not send inputs to the game, read its memory, or hide itself. Live advice could still be judged an unfair advantage. The live window is intended only for matches against bots. Its human-player check has not been tested with the game and has a known gap: a match-state reset can make it forget a human it saw earlier. See the development snapshot's [known issues](https://github.com/dummJo/gloam/blob/2001ecff67fa9ff7c4b0b7e5fa64c171f57f358b/docs/KNOWN-ISSUES.md) and [first live test plan](https://github.com/dummJo/gloam/blob/2001ecff67fa9ff7c4b0b7e5fa64c171f57f358b/docs/TESTING.md).
+Gloam does not send inputs to the game, read its memory, or hide itself. Live advice could still be judged an unfair advantage. The live window is intended only for matches against bots. Its human-player check has not been tested with the real game. Observed evidence of a second human now disables live advice for the remainder of the process; ambiguous resets cannot re-enable it. Reopen only after the match has ended and a new bot match is started. See [known issues](docs/KNOWN-ISSUES.md) and [first live test plan](docs/TESTING.md).
 
-## Working on `main`
+## Working on the integrated build
 
-`crates/gloam-core` holds the library, `crates/gloam-cli` is the thin CLI, and `xtask/` contains repo tooling that does not ship. `upstream.json` records the reviewed tool versions. The workspace is Rust; see the [language policy](docs/LANGUAGE-POLICY.md) for what the guard checks and how exceptions work.
+`crates/gloam-core` holds game logic and review, `gloam-learn` contains training, `gloam-desktop` handles the Windows interface and local feed, `gloam-cli` is the thin CLI, and `xtask/` contains repo tooling that does not ship. `upstream.json` records the reviewed tool versions. The workspace is Rust; see the [language policy](docs/LANGUAGE-POLICY.md) for what the guard checks and how exceptions work.
 
 ```sh
 cargo fmt --all --check

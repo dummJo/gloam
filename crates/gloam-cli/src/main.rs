@@ -273,15 +273,19 @@ fn look_back(game: Option<PathBuf>, last: usize) -> Result<()> {
         bail!("no console.log in {}", folder.display());
     }
     let Some(sum) = review::sum_up(&records, &catalog) else {
-        println!("No finished match in the log yet.");
+        println!("No complete supported post-match record in the log yet.");
         return Ok(());
     };
     for record in &records[records.len().saturating_sub(last)..] {
         show(record, &catalog);
     }
+    let level_score = sum.rating.map_or_else(
+        || "logged level score unavailable".into(),
+        |change| format!("logged level-score change {change:+}"),
+    );
     println!(
-        "All {} matches in the log: average place {:.1}, first four {} times, rating {:+}",
-        sum.matches, sum.place, sum.top, sum.rating
+        "All {} matches in the log: average place {:.1}, first four {} times, {level_score} (MMR unavailable)",
+        sum.matches, sum.place, sum.top
     );
     println!("Fights won, by fight number:");
     for (n, won, all) in &sum.fights {
@@ -303,7 +307,12 @@ fn show(record: &Record, catalog: &Catalog) {
     let (won, lost) = record.score();
     let rating = record
         .rating
-        .map(|(before, after)| format!(", rating {before} to {after} ({:+})", after - before))
+        .map(|(before, after)| {
+            format!(
+                ", logged level score {before} to {after} ({:+})",
+                after - before
+            )
+        })
         .unwrap_or_default();
     println!(
         "{}  {} {}: place {}, fights {won}-{lost}{rating}",
@@ -332,7 +341,11 @@ fn show(record: &Record, catalog: &Catalog) {
             .filter(|(id, _)| catalog.heroes.contains_key(id))
             .map(|(id, rank)| format!("{} {rank}-star", catalog.hero(*id)))
             .collect();
-        println!("  Last line-up: {}", heroes.join(", "));
+        if heroes.is_empty() {
+            println!("  Last line-up unavailable in this record.");
+        } else {
+            println!("  Last line-up: {}", heroes.join(", "));
+        }
     }
     for remark in record.remarks() {
         println!("  - {remark}");

@@ -114,7 +114,7 @@ impl Record {
             let idle: Vec<_> = lost.iter().filter(|(_, r)| r.gold >= MUCH_GOLD).collect();
             if let Some(most) = idle.iter().map(|(_, r)| r.gold).max() {
                 all.push(format!(
-                    "Gold not used in lost fights {}: up to {most}. This match paid no interest, so saving gained nothing",
+                    "Gold left after lost fights {}: up to {most}. No interest was earned in this match.",
                     list(idle.iter().map(|(n, _)| *n))
                 ));
             }
@@ -141,8 +141,8 @@ pub struct Summary {
     pub place: f64,
     /// Matches in the first four.
     pub top: usize,
-    /// Change of the rating over all matches that counted.
-    pub rating: i32,
+    /// Sum of logged level-score changes, or absent when no record provides both values.
+    pub rating: Option<i64>,
     /// Fight number, fights won, fights in all.
     pub fights: Vec<(usize, usize, usize)>,
     /// Hero in the last line-up, matches, average place. Best place first.
@@ -188,8 +188,10 @@ pub fn sum_up(records: &[Record], catalog: &Catalog) -> Option<Summary> {
         rating: records
             .iter()
             .filter_map(|r| r.rating)
-            .map(|(before, after)| after - before)
-            .sum(),
+            .map(|(before, after)| i64::from(after) - i64::from(before))
+            .fold(None, |total: Option<i64>, change| {
+                Some(total.unwrap_or(0) + change)
+            }),
         fights: fights
             .into_iter()
             .map(|(n, (w, all))| (n, w, all))
@@ -217,7 +219,11 @@ fn list(numbers: impl Iterator<Item = usize>) -> String {
 pub fn read(log: &str) -> Vec<Record> {
     let mut done = Vec::new();
     let mut open: Option<Reader> = None;
-    for line in log.lines() {
+    for raw in log.split_inclusive('\n') {
+        if !raw.ends_with('\n') {
+            break; // The writer may still be finishing this line.
+        }
+        let line = raw.trim_end_matches(['\r', '\n']);
         let Some((when, text)) = line.split_once("[Client] ") else {
             done.extend(open.take().and_then(Reader::finish));
             continue;
@@ -284,8 +290,8 @@ impl Reader {
         match self.path().as_slice() {
             [] => match key {
                 "position" => self.record.place = value.parse().unwrap_or_default(),
-                "match_mode" => self.record.kind = short(value),
-                "game_mode" => self.record.mode = short(value),
+                "match_mode" => self.record.kind = short(value, "k_EDACMatchMode_"),
+                "game_mode" => self.record.mode = short(value, "k_EDACGameMode_"),
                 _ => {}
             },
             ["individual_rank_update"] => match key {
@@ -330,13 +336,22 @@ impl Reader {
         self.record.rating =
             rating.filter(|(b, a)| [b, a].iter().all(|n| n.abs_diff(0) < 1_000_000));
         let place = (1..=PLAYERS).contains(&usize::try_from(self.record.place).unwrap_or(0));
-        (self.blocks.is_empty() && place && !self.record.rounds.is_empty()).then_some(self.record)
+        (self.blocks.is_empty()
+            && place
+            && !self.record.rounds.is_empty()
+            && !self.record.kind.is_empty()
+            && !self.record.mode.is_empty())
+        .then_some(self.record)
     }
 }
 
 /// `k_EDACMatchMode_Ranked` is `Ranked`.
-fn short(value: &str) -> String {
-    value.rsplit('_').next().unwrap_or(value).to_owned()
+fn short(value: &str, prefix: &str) -> String {
+    value
+        .strip_prefix(prefix)
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -415,7 +430,7 @@ mod tests {
             read(&log(&rounds, 8))[0]
                 .remarks()
                 .iter()
-                .any(|r| r.contains("Gold not used"))
+                .any(|r| r.contains("Gold left"))
         };
         assert!(gold(0));
         assert!(!gold(1));
@@ -434,6 +449,25 @@ mod tests {
     }
 
     #[test]
+    fn a_record_without_both_mode_fields_is_not_a_finished_match() {
+        let complete = log(&round(1, 0, 0, &[]), 1);
+        assert_eq!(read(&complete).len(), 1);
+        let missing_mode = complete
+            .lines()
+            .filter(|line| !line.contains("game_mode:"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        assert!(read(&missing_mode).is_empty());
+        let empty_mode = complete.replace("k_EDACMatchMode_Ranked", "k_EDACMatchMode_");
+        assert!(read(&empty_mode).is_empty());
+        let after_place = complete.split("  events {").next().unwrap();
+        assert!(read(after_place).is_empty());
+        let truncated_mode = complete.split("k_EDACMatchMode_Ranked").next().unwrap();
+        assert!(read(&(truncated_mode.to_owned() + "k_EDACMatchMode_Rank")).is_empty());
+    }
+
+    #[test]
     fn matches_are_summed_up() {
         let catalog = Catalog::shipped().unwrap();
         let hero = *catalog.heroes.keys().next().unwrap();
@@ -441,9 +475,14 @@ mod tests {
             .map(|place| log(&round(1, 0, 0, &[(hero, 1), (-5, 1)]), place))
             .concat();
         let sum = sum_up(&read(&text), &catalog).unwrap();
-        assert_eq!((sum.matches, sum.top, sum.rating), (3, 2, 90));
+        assert_eq!((sum.matches, sum.top, sum.rating), (3, 2, Some(90)));
         assert_eq!(sum.fights, [(1, 3, 3)]);
         assert_eq!(sum.heroes, [(hero, 3, 3.0)]);
         assert!(sum_up(&[], &catalog).is_none());
+        let mut no_score = read(&text);
+        for record in &mut no_score {
+            record.rating = None;
+        }
+        assert_eq!(sum_up(&no_score, &catalog).unwrap().rating, None);
     }
 }

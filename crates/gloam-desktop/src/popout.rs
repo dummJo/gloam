@@ -356,7 +356,9 @@ impl eframe::App for Popout {
         let before = self.settings.clone();
         self.keep_in_sight(ui.ctx(), frame);
         self.keep_place(ui.ctx());
-        let (view, strategy) = {
+        let (view, strategy) = if self.port.is_some() {
+            self.engine.live_snapshot()
+        } else {
             let coach = self.engine.coach();
             (coach.view(), coach.strategy())
         };

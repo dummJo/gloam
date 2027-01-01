@@ -107,6 +107,7 @@ fn review_reads_the_log_and_leaves_it_alone() {
         "    gold: 9",
         "  }",
         "  position: 5",
+        "  game_mode: k_EDACGameMode_Turbo",
         "  match_mode: k_EDACMatchMode_Ranked",
     ]
     .map(|l| format!("01/02 03:04:05 [Client] {l}\n"))
@@ -116,7 +117,9 @@ fn review_reads_the_log_and_leaves_it_alone() {
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("place 5"), "{text}");
-    assert!(text.contains("Gold not used"), "{text}");
+    assert!(text.contains("Gold left"), "{text}");
+    assert!(text.contains("logged level score unavailable"), "{text}");
+    assert!(text.contains("MMR unavailable"), "{text}");
     assert_eq!(fs::read_to_string(folder.join("console.log")).unwrap(), log);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
 }

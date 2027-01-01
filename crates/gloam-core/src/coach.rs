@@ -157,6 +157,21 @@ impl Coach {
         self.model.as_ref()
     }
 
+    /// Check the whole incoming payload before processing any block.
+    pub fn quarantine(&mut self, payload: &Payload) -> bool {
+        let refused = self.game.quarantine(payload);
+        if refused {
+            self.seen.take();
+        }
+        refused
+    }
+
+    /// Require a fresh roster after a disconnected or damaged feed; refusal stays active.
+    pub fn discard_live_state(&mut self) {
+        self.game.discard_live_state();
+        self.seen.take();
+    }
+
     /// Take in a message of the game. Returns whether a new match began, and the fights that ended.
     pub fn update(&mut self, payload: &Payload) -> (bool, Vec<Fight>) {
         let news = self.game.update(payload);
@@ -198,8 +213,8 @@ impl Coach {
             }
             Gate::Refused => {
                 return quiet(
-                    "Real players in this match",
-                    "gloam only helps against bots. Have fun on your own.".into(),
+                    "Live advice disabled",
+                    "Another human was detected. Live advice stays off for this session. Close gloam after the match; reopen only for a new bot match.".into(),
                 );
             }
             Gate::Open { me } => me,
@@ -452,6 +467,12 @@ mod odd_messages {
         .map(|p| serde_json::to_value(p).unwrap());
         let (mut read, mut played) = (0, 0);
         for _ in 0..rounds() {
+            // Independent synthetic sessions after a refusal; continue testing advice arithmetic
+            // instead of exercising only the intentionally latched quiet state.
+            if coach.game.gate() == Gate::Refused {
+                coach = Coach::new(catalog.clone());
+                coach.learn(Some(model(&catalog)));
+            }
             let mut value = samples[dice.roll(4)].clone();
             let mut all = Vec::new();
             numbers(&mut value, &mut all);

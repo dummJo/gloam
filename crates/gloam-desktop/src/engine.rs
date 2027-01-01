@@ -4,10 +4,11 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use gloam_core::advise::Strategy;
 use gloam_core::catalog::Catalog;
-use gloam_core::coach::Coach;
+use gloam_core::coach::{Coach, View};
 use gloam_core::feed::{Block, Payload};
 use gloam_core::state::Fight;
 use gloam_learn::gpu::Gpu;
@@ -44,6 +45,7 @@ struct Problems {
 #[derive(Debug)]
 pub struct Engine {
     coach: Mutex<Coach>,
+    last_state: Mutex<Option<Instant>>,
     learning: Mutex<String>,
     problems: Mutex<Problems>,
     class: Mutex<Class>,
@@ -60,6 +62,7 @@ impl Engine {
     pub fn new(catalog: Catalog) -> Arc<Self> {
         Arc::new(Self {
             coach: Mutex::new(Coach::new(catalog)),
+            last_state: Mutex::default(),
             learning: Mutex::new("Training is off".into()),
             problems: Mutex::default(),
             class: Mutex::default(),
@@ -201,29 +204,86 @@ impl Engine {
         (!all.is_empty()).then(|| all.join("\n"))
     }
 
+    /// Keep advice off the screen when the game stops updating or a message is damaged.
+    #[must_use]
+    pub fn live_view(&self) -> Arc<View> {
+        self.live_snapshot().0
+    }
+
+    /// One coherent view of the live advice and strategy.
+    #[must_use]
+    pub fn live_snapshot(&self) -> (Arc<View>, Strategy) {
+        let coach = self.coach();
+        let view = coach.view();
+        let strategy = coach.strategy();
+        let stale = lock(&self.last_state).is_none_or(|at| at.elapsed() >= Duration::from_secs(25));
+        let damaged = lock(&self.problems).message.is_some();
+        if matches!(*view, View::Playing { .. }) && (stale || damaged) {
+            return (Arc::new(View::Quiet {
+                title: "Live feed paused".into(),
+                text: "Waiting for fresh match data. Old advice is hidden until the players are verified again.".into(),
+                silent: false,
+            }), strategy);
+        }
+        (view, strategy)
+    }
+
     /// Take in a message as the game sent it, or the answer to one that was refused. Returns whether the window has
     /// something new to show.
     pub fn receive(&self, message: Result<&[u8], &str>) -> bool {
-        let before = (self.coach().view(), self.problem());
+        let before = (self.live_view(), self.problem());
         let payload = message
             .map_err(|status| format!("A message of the game was refused: {status}"))
             .and_then(|text| Payload::parse(text).map_err(|e| e.to_string()));
-        match payload {
-            Ok(payload) => {
-                lock(&self.problems).message = None;
-                self.take(&payload);
+        {
+            let mut coach = self.coach();
+            match payload {
+                Ok(payload) => {
+                    let has_state = payload.block.iter().flat_map(|b| &b.data).any(|e| {
+                        e.public_player_state.is_some() || e.private_player_state.is_some()
+                    });
+                    let has_public = payload
+                        .block
+                        .iter()
+                        .flat_map(|b| &b.data)
+                        .any(|e| e.public_player_state.is_some());
+                    if has_state {
+                        let now = Instant::now();
+                        let after_gap = lock(&self.last_state).is_some_and(|at| {
+                            now.saturating_duration_since(at) >= Duration::from_secs(25)
+                        });
+                        let damaged = lock(&self.problems).message.is_some();
+                        if after_gap || damaged {
+                            // Preserve human evidence even before a reconnect discards the old roster.
+                            coach.quarantine(&payload);
+                            coach.discard_live_state();
+                        }
+                        self.take_locked(&mut coach, &payload);
+                        if has_public {
+                            *lock(&self.last_state) = Some(now);
+                        }
+                        lock(&self.problems).message = None;
+                    }
+                }
+                Err(e) => lock(&self.problems).message = Some(e),
             }
-            Err(e) => lock(&self.problems).message = Some(e),
         }
-        before != (self.coach().view(), self.problem())
+        before != (self.live_view(), self.problem())
     }
 
     /// Take in a message.
     pub fn take(&self, payload: &Payload) {
         // Held until the end, so that the window never shows the state between two blocks.
-        let mut coach = self.coach();
+        self.take_locked(&mut self.coach(), payload);
+    }
+
+    fn take_locked(&self, coach: &mut Coach, payload: &Payload) {
+        if coach.quarantine(payload) {
+            lock(&self.class).end();
+            return;
+        }
         for block in payload.block.iter().filter(|b| !b.data.is_empty()) {
-            self.step(&mut coach, block);
+            self.step(coach, block);
         }
     }
 
@@ -266,7 +326,6 @@ impl Class {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gloam_core::coach::View;
     use gloam_core::sample;
 
     #[test]
@@ -295,6 +354,55 @@ mod tests {
         assert!(engine.problem().unwrap().contains("411"));
         engine.receive(Ok(&serde_json::to_vec(&sample::after_fight()).unwrap()));
         assert_eq!(engine.problem(), None);
+    }
+
+    #[test]
+    fn stale_or_bad_feed_hides_tips_until_a_new_roster() {
+        let engine = Engine::new(Catalog::shipped().unwrap());
+        let text = serde_json::to_vec(&sample::shop()).unwrap();
+        engine.receive(Ok(&text));
+        assert!(matches!(*engine.live_view(), View::Playing { .. }));
+        *lock(&engine.last_state) = Some(Instant::now() - Duration::from_secs(26));
+        assert!(matches!(*engine.live_view(), View::Quiet { .. }));
+        engine.receive(Ok(b"{}"));
+        assert!(matches!(*engine.live_view(), View::Quiet { .. }));
+        let mut private_only = sample::shop();
+        private_only.block[0]
+            .data
+            .retain(|e| e.private_player_state.is_some());
+        engine.receive(Ok(&serde_json::to_vec(&private_only).unwrap()));
+        assert!(matches!(*engine.live_view(), View::Quiet { .. }));
+        let mut partial = sample::shop();
+        partial.block[0].data.truncate(1);
+        engine.receive(Ok(&serde_json::to_vec(&partial).unwrap()));
+        assert!(matches!(*engine.live_view(), View::Quiet { .. }));
+        engine.receive(Ok(&text));
+        assert!(matches!(*engine.live_view(), View::Playing { .. }));
+        engine.receive(Ok(b"broken"));
+        assert!(matches!(*engine.live_view(), View::Quiet { .. }));
+    }
+
+    #[test]
+    fn live_snapshot_and_concurrent_receive_keep_quarantine() {
+        let engine = Engine::new(Catalog::shipped().unwrap());
+        let text = serde_json::to_vec(&sample::shop()).unwrap();
+        engine.receive(Ok(&text));
+        let mut mixed = sample::shop();
+        for entry in &mut mixed.block[0].data {
+            if let Some(p) = &mut entry.public_player_state
+                && p.player_slot == 6
+            {
+                p.is_human_player = Some(true);
+            }
+        }
+        let human = serde_json::to_vec(&mixed).unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| engine.receive(Ok(&human)));
+            scope.spawn(|| engine.receive(Ok(&text)));
+        });
+        assert!(matches!(*engine.live_view(), View::Quiet { .. }));
+        engine.receive(Ok(&text));
+        assert!(matches!(*engine.live_view(), View::Quiet { .. }));
     }
 
     #[test]
