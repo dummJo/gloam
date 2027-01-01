@@ -9,7 +9,7 @@ pub const BANNER: &str =
 pub const NOTES_NOTE: &str = "Notes stay on this PC. gloam does not send them anywhere.";
 
 /// Notice shown next to the checklist.
-pub const LIST_NOTE: &str = "This list is yours. gloam adds nothing to it.";
+pub const LIST_NOTE: &str = "This list is yours. Items are added only when you choose them.";
 
 /// Notice shown next to the links list.
 pub const LINKS_NOTE: &str =
@@ -18,7 +18,7 @@ pub const LINKS_NOTE: &str =
 /// All fixed notices shown in companion mode.
 pub const ALL: [&str; 4] = [BANNER, NOTES_NOTE, LIST_NOTE, LINKS_NOTE];
 
-pub(crate) const WINDOW_TITLE: &str = "gloam companion";
+pub(crate) const WINDOW_TITLE: &str = "Gloam | Notes & Checklist";
 pub(crate) const PIN: &str = "Always on top";
 pub(crate) const ZOOM_OUT: &str = "A-";
 pub(crate) const ZOOM_IN: &str = "A+";
@@ -41,9 +41,41 @@ pub(crate) const COPY: &str = "Copy";
 pub(crate) const TITLE_HINT: &str = "Title";
 pub(crate) const LINK_HINT: &str = "Link";
 pub(crate) const ADD_LINK: &str = "Add link";
+pub(crate) const DRAFT_PENDING: &str =
+    "Add or clear the unfinished item or link before saving. Your text is still here.";
+pub(crate) const SAVE_ALL: &str = "Save all changes";
+pub(crate) const COPY_WORK: &str = "Copy unsaved work";
+pub(crate) const PREPARE: &str = "Prepare";
+pub(crate) const REFERENCES: &str = "References";
+pub(crate) const BEFORE_QUEUE: &str = "Before you queue";
+pub(crate) const PREP_NOTICE: &str =
+    "Set one practice objective and use your own notes. This page does not adapt to a match.";
+pub(crate) const CHECKLIST_PROGRESS: &str = "Your checklist:";
+pub(crate) const PREP_SUGGESTIONS: &str = "Optional preparation checklist";
+pub(crate) const ADD_PREP: &str = "Add preparation checklist";
+pub(crate) const PREP_ADDED: &str = "Checklist added. Save when ready.";
+pub(crate) const PREP_PRESENT: &str = "Preparation items already added.";
+pub(crate) const AFTER_MATCH: &str = "After the match";
+pub(crate) const REFLECT_NOTICE: &str = "Capture decisions worth repeating and what to practise next. Copy the prompts into your own notes.";
+pub(crate) const COPY_REFLECTION: &str = "Copy reflection prompts";
+pub(crate) const REFERENCE_NOTICE: &str = "Save official patch notes or your own study links in References. No links are opened automatically.";
+pub(crate) const CLOSE_TITLE: &str = "Unsaved companion changes";
+pub(crate) const CLOSE_NOTICE: &str = "Keep your notes and checklist before closing?";
+pub(crate) const KEEP_EDITING: &str = "Keep editing";
+pub(crate) const SAVE_CLOSE: &str = "Save and close";
+pub(crate) const DISCARD: &str = "Discard changes";
+pub(crate) const HEADING: &str = "Notes & Checklist";
+pub(crate) const WORKSPACE: &str = "DUMMVINCI / PERSONAL WORKSPACE";
+pub(crate) const PREP_STEPS: [&str; 4] = [
+    "Set a practice objective before queueing",
+    "Review the current patch notes before queueing",
+    "Decide when to stop and take a break",
+    "Review the completed match afterward",
+];
+pub(crate) const REFLECTION: &str = "Completed-match reflection\nPlacement:\nDecision I would repeat:\nDecision I would change:\nOne thing to practise next:";
 
 /// All headings, button labels, input hints and fixed status strings in the companion window.
-pub const LABELS: [&str; 23] = [
+pub const LABELS: &[&str] = &[
     WINDOW_TITLE,
     PIN,
     ZOOM_OUT,
@@ -67,6 +99,29 @@ pub const LABELS: [&str; 23] = [
     TITLE_HINT,
     LINK_HINT,
     ADD_LINK,
+    DRAFT_PENDING,
+    SAVE_ALL,
+    COPY_WORK,
+    PREPARE,
+    REFERENCES,
+    BEFORE_QUEUE,
+    PREP_NOTICE,
+    CHECKLIST_PROGRESS,
+    PREP_SUGGESTIONS,
+    ADD_PREP,
+    PREP_ADDED,
+    PREP_PRESENT,
+    AFTER_MATCH,
+    REFLECT_NOTICE,
+    COPY_REFLECTION,
+    REFERENCE_NOTICE,
+    CLOSE_TITLE,
+    CLOSE_NOTICE,
+    KEEP_EDITING,
+    SAVE_CLOSE,
+    DISCARD,
+    HEADING,
+    WORKSPACE,
 ];
 
 #[cfg(test)]
@@ -84,7 +139,10 @@ mod tests {
             NOTES_NOTE,
             "Notes stay on this PC. gloam does not send them anywhere."
         );
-        assert_eq!(LIST_NOTE, "This list is yours. gloam adds nothing to it.");
+        assert_eq!(
+            LIST_NOTE,
+            "This list is yours. Items are added only when you choose them."
+        );
         assert_eq!(
             LINKS_NOTE,
             "Links are only copied when you press Copy. gloam opens nothing and downloads nothing."
@@ -103,7 +161,12 @@ mod tests {
             Problem::Missing,
         ];
 
-        for text in ALL.into_iter().chain(LABELS) {
+        for text in ALL
+            .into_iter()
+            .chain(LABELS.iter().copied())
+            .chain(PREP_STEPS)
+            .chain([REFLECTION])
+        {
             let lower = text.to_lowercase();
             for word in forbidden {
                 assert!(

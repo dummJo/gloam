@@ -43,9 +43,43 @@ pub struct App {
     preview_at: Instant,
     path: PathBuf,
     saved: Book,
+    section: Section,
+    close_state: CloseState,
+    focus_close: bool,
 }
 
 type PreviewResult = Arc<Mutex<Option<Result<(), String>>>>;
+
+/// Companion tab, also used for synthetic design previews.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    /// Preparation checklist.
+    Prepare,
+    /// Local notes.
+    Notes,
+    /// Editable checklist.
+    Checklist,
+    /// Saved reference links.
+    References,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseState {
+    Active,
+    Confirm,
+    Closing,
+}
+use crate::text::{PREP_STEPS, REFLECTION};
+
+fn with_prep_checklist(book: &Book) -> Result<Book, crate::Problem> {
+    let mut draft = book.clone();
+    for step in PREP_STEPS {
+        if !draft.checklist.iter().any(|item| item.text == step) {
+            draft.add_item(step)?;
+        }
+    }
+    Ok(draft)
+}
 
 enum ListAction {
     Toggle(usize),
@@ -72,13 +106,22 @@ impl App {
             preview_at: Instant::now(),
             path,
             saved,
+            section: Section::Prepare,
+            close_state: CloseState::Active,
+            focus_close: false,
         }
     }
 
     /// Whether [`Self::book`] differs from what was last loaded or saved.
     #[must_use]
     pub fn dirty(&self) -> bool {
-        self.book != self.saved
+        self.book != self.saved || self.draft_pending()
+    }
+
+    fn draft_pending(&self) -> bool {
+        [&self.new_item, &self.new_title, &self.new_link]
+            .iter()
+            .any(|text| !text.trim().is_empty())
     }
 
     /// Save [`Self::book`] to disk and update [`Self::status`].
@@ -86,7 +129,11 @@ impl App {
         if self.preview_only {
             return;
         }
-        match self.book.save(&self.path) {
+        if self.draft_pending() {
+            text::DRAFT_PENDING.clone_into(&mut self.status);
+            return;
+        }
+        match self.book.save_if_unchanged(&self.path, &self.saved) {
             Ok(()) => {
                 self.saved.clone_from(&self.book);
                 text::SAVED.clone_into(&mut self.status);
@@ -163,6 +210,11 @@ impl App {
         }
     }
 
+    fn visible_status(&self) -> Option<&str> {
+        (!(self.status.is_empty() || self.status == text::SAVED && self.dirty()))
+            .then_some(self.status.as_str())
+    }
+
     fn draw_banner(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_width(ui.available_width());
@@ -184,15 +236,164 @@ impl App {
             if ui.button(text::ZOOM_IN).clicked() {
                 self.zoom_in();
             }
-            if !self.status.is_empty() {
-                ui.add(egui::Label::new(self.status.as_str()).wrap());
-            }
-            if self.dirty() {
-                ui.add(egui::Label::new(text::UNSAVED).wrap());
-            }
         });
     }
 
+    fn save_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(self.dirty(), egui::Button::new(text::SAVE_ALL))
+                .clicked()
+            {
+                self.save();
+            }
+            if self.dirty() {
+                ui.label(text::UNSAVED);
+                if ui.button(text::COPY_WORK).clicked() {
+                    match toml::to_string(&self.book) {
+                        Ok(book) => {
+                            ui.ctx().copy_text(format!(
+                                "{book}\nDraft checklist: {}\nDraft title: {}\nDraft link: {}",
+                                self.new_item, self.new_title, self.new_link
+                            ));
+                            text::COPIED.clone_into(&mut self.status);
+                        }
+                        Err(error) => self.status = error.to_string(),
+                    }
+                }
+            }
+        });
+        if let Some(status) = self.visible_status() {
+            ui.add(egui::Label::new(status).wrap());
+        }
+        ui.separator();
+    }
+
+    fn navigation(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (section, label) in [
+                (Section::Prepare, text::PREPARE),
+                (Section::Notes, text::NOTES_HEADING),
+                (Section::Checklist, text::CHECKLIST_HEADING),
+                (Section::References, text::REFERENCES),
+            ] {
+                let selected = self.section == section;
+                let color = if selected {
+                    egui::Color32::from_rgb(22, 17, 13)
+                } else {
+                    egui::Color32::from_rgb(255, 243, 220)
+                };
+                let button =
+                    egui::Button::selectable(selected, egui::RichText::new(label).color(color))
+                        .frame_when_inactive(true);
+                if ui.add_sized([86.0, 30.0], button).clicked() {
+                    self.section = section;
+                }
+            }
+        });
+        ui.separator();
+    }
+
+    fn draw_prepare(&mut self, ui: &mut egui::Ui) {
+        ui.heading(text::BEFORE_QUEUE);
+        ui.label(text::PREP_NOTICE);
+        ui.add_space(8.0);
+        let done = self.book.checklist.iter().filter(|item| item.done).count();
+        ui.label(format!(
+            "{} {done} / {} complete",
+            text::CHECKLIST_PROGRESS,
+            self.book.checklist.len()
+        ));
+        ui.label(text::PREP_SUGGESTIONS);
+        for step in PREP_STEPS {
+            ui.label(format!("• {step}"));
+        }
+        if ui.button(text::ADD_PREP).clicked() {
+            match with_prep_checklist(&self.book) {
+                Ok(draft) => {
+                    let changed = draft != self.book;
+                    self.book = draft;
+                    self.section = Section::Checklist;
+                    self.status = if changed {
+                        text::PREP_ADDED
+                    } else {
+                        text::PREP_PRESENT
+                    }
+                    .into();
+                }
+                Err(problem) => self.status = problem.to_string(),
+            }
+        }
+        ui.add_space(12.0);
+        ui.separator();
+        ui.heading(text::AFTER_MATCH);
+        ui.label(text::REFLECT_NOTICE);
+        if ui.button(text::COPY_REFLECTION).clicked() {
+            ui.ctx().copy_text(REFLECTION.into());
+            text::COPIED.clone_into(&mut self.status);
+        }
+        ui.add_space(8.0);
+        ui.label(text::REFERENCE_NOTICE);
+    }
+
+    fn intercept_close(&mut self, ctx: &egui::Context) {
+        if !self.preview_only
+            && self.close_state != CloseState::Closing
+            && self.dirty()
+            && ctx.input(|i| i.viewport().close_requested())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.clear_saved_status();
+            self.close_state = CloseState::Confirm;
+            self.focus_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.request_repaint();
+        }
+    }
+
+    fn handle_close(&mut self, ui: &mut egui::Ui) {
+        if self.close_state == CloseState::Confirm {
+            let dialog =
+                egui::Modal::new(egui::Id::unique("companion-close")).show(ui.ctx(), |ui| {
+                    ui.set_max_width((ui.ctx().content_rect().width() - 32.0).max(100.0));
+                    egui::ScrollArea::vertical()
+                        .max_height((ui.ctx().content_rect().height() - 32.0).max(80.0))
+                        .show(ui, |ui| {
+                            ui.heading(text::CLOSE_TITLE);
+                            ui.label(text::CLOSE_NOTICE);
+                            ui.horizontal_wrapped(|ui| {
+                                let keep = ui.button(text::KEEP_EDITING);
+                                if self.focus_close {
+                                    keep.request_focus();
+                                    self.focus_close = false;
+                                }
+                                if keep.clicked() {
+                                    self.close_state = CloseState::Active;
+                                }
+                                if ui.button(text::SAVE_CLOSE).clicked() {
+                                    self.save();
+                                    if !self.dirty() {
+                                        self.close_state = CloseState::Closing;
+                                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                                    }
+                                }
+                                if ui.button(text::DISCARD).clicked() {
+                                    self.close_state = CloseState::Closing;
+                                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            });
+                            if self.dirty()
+                                && let Some(status) = self.visible_status()
+                            {
+                                ui.label(status);
+                            }
+                        });
+                });
+            if dialog.should_close() && self.close_state == CloseState::Confirm {
+                self.close_state = CloseState::Active;
+            }
+        }
+    }
     fn draw_notes(&mut self, ui: &mut egui::Ui) {
         ui.heading(text::NOTES_HEADING);
         ui.add(egui::Label::new(text::NOTES_NOTE).wrap());
@@ -323,31 +524,56 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.intercept_close(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let save_pressed = ui.ctx().input_mut(|i| {
             i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter)
                 || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
         });
-        if save_pressed && !self.preview_only {
+        if save_pressed && !self.preview_only && self.close_state == CloseState::Active {
             self.save();
         }
 
-        egui::CentralPanel::default().show(ui, |ui| {
+        let page = egui::Frame::new()
+            .fill(egui::Color32::from_rgb(22, 17, 13))
+            .inner_margin(egui::Margin::same(12));
+        egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            ui.add_enabled_ui(
+                !self.preview_only && self.close_state == CloseState::Active,
+                |ui| self.save_bar(ui),
+            );
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
                 .show(ui, |ui| {
-                    ui.add_enabled_ui(!self.preview_only, |ui| {
-                        self.draw_banner(ui);
-                        ui.add_space(8.0);
-                        self.draw_notes(ui);
-                        ui.add_space(12.0);
-                        self.draw_checklist(ui);
-                        ui.add_space(12.0);
-                        self.draw_links(ui);
-                    });
+                    ui.add_enabled_ui(
+                        !self.preview_only && self.close_state == CloseState::Active,
+                        |ui| {
+                            ui.label(egui::RichText::new(text::HEADING).size(25.0).strong());
+                            ui.label(
+                                egui::RichText::new(text::WORKSPACE)
+                                    .small()
+                                    .color(egui::Color32::from_rgb(227, 205, 167)),
+                            );
+                            ui.add_space(3.0);
+                            self.draw_banner(ui);
+                            ui.add_space(8.0);
+                            self.navigation(ui);
+                            ui.add_space(8.0);
+                            match self.section {
+                                Section::Prepare => self.draw_prepare(ui),
+                                Section::Notes => self.draw_notes(ui),
+                                Section::Checklist => self.draw_checklist(ui),
+                                Section::References => self.draw_links(ui),
+                            }
+                        },
+                    );
                 });
         });
 
+        self.handle_close(ui);
         let zoom_bits = self.zoom.to_bits();
         if self.applied_zoom != Some(zoom_bits) {
             ui.ctx().set_zoom_factor(self.zoom);
@@ -402,7 +628,7 @@ pub fn open(book: Book, path: PathBuf) -> Result<(), Error> {
 /// Render a synthetic preview only; no file containing personal notes is read.
 /// # Errors
 /// Returns an error if the screenshot cannot be saved or the window cannot open.
-pub fn preview(path: PathBuf) -> Result<(), Error> {
+pub fn preview(path: PathBuf, section: Section) -> Result<(), Error> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -421,7 +647,10 @@ pub fn preview(path: PathBuf) -> Result<(), Error> {
         .map_err(|e| Error::Window(e.to_string()))?;
     book.add_item("Take a break")
         .map_err(|e| Error::Window(e.to_string()))?;
+    book.add_reference("Example study link", "https://example.org/study")
+        .map_err(|e| Error::Window(e.to_string()))?;
     let mut app = App::new(book, PathBuf::new());
+    app.section = section;
     app.preview = Some((path, Arc::clone(&result)));
     app.preview_only = true;
     app.on_top = false;
@@ -526,6 +755,118 @@ mod tests {
         assert_eq!(loaded, app.book);
         assert_eq!(app.status, "Saved.");
         assert!(!app.dirty());
+    }
+
+    #[test]
+    fn stale_window_cannot_overwrite_first_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("companion.toml");
+        let mut a = App::new(Book::default(), path.clone());
+        let mut b = App::new(Book::default(), path.clone());
+        a.book.notes = "first".into();
+        a.save();
+        b.book.notes = "second".into();
+        b.save();
+        assert_eq!(Book::load(&path).unwrap().notes, "first");
+        assert!(b.dirty());
+        assert_eq!(b.book.notes, "second");
+        assert!(b.status.contains("another window"));
+    }
+
+    #[test]
+    fn stale_saved_status_hidden_and_close_request_restores_minimized_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(Book::default(), dir.path().join("companion.toml"));
+        app.save();
+        assert_eq!(app.visible_status(), Some(text::SAVED));
+        app.new_item = "new draft".into();
+        assert_eq!(app.visible_status(), None);
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+        viewport.minimized = Some(true);
+        viewport.events.push(egui::ViewportEvent::Close);
+        let mut out = ctx.run_ui(input, |ui| app.intercept_close(ui.ctx()));
+        out.textures_delta.clear();
+        assert_eq!(app.close_state, CloseState::Confirm);
+        assert_eq!(app.visible_status(), None);
+        let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+        assert!(
+            commands
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::CancelClose))
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::Minimized(false)))
+        );
+    }
+
+    #[test]
+    fn unadded_draft_stays_dirty_and_prevents_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("companion.toml");
+        let mut app = App::new(Book::default(), path.clone());
+        app.new_item = "draft".into();
+        assert!(app.dirty());
+        app.save();
+        assert!(!path.exists());
+        assert_eq!(app.new_item, "draft");
+        assert_eq!(app.status, text::DRAFT_PENDING);
+        app.add_item_from_input();
+        app.save();
+        assert!(!app.dirty());
+        assert_eq!(Book::load(&path).unwrap().checklist[0].text, "draft");
+    }
+
+    #[test]
+    fn lock_contention_preserves_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("companion.toml");
+        Book::default().save(&path).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.path().join("companion.toml.lock"))
+            .unwrap();
+        lock.try_lock().unwrap();
+        let mut app = App::new(Book::default(), path.clone());
+        app.book.notes = "keep".into();
+        app.save();
+        assert!(app.dirty());
+        assert_eq!(Book::load(&path).unwrap(), Book::default());
+        drop(lock);
+        app.save();
+        assert!(!app.dirty());
+    }
+
+    #[test]
+    fn preparation_template_preserves_existing_notes_and_is_idempotent() {
+        let mut book = Book {
+            notes: "Existing".into(),
+            ..Book::default()
+        };
+        book.add_item("My own item").unwrap();
+        book.toggle(0).unwrap();
+        let first = with_prep_checklist(&book).unwrap();
+        assert_eq!(first.notes, book.notes);
+        assert_eq!(first.checklist[0], book.checklist[0]);
+        assert_eq!(first.checklist.len(), 5);
+        assert_eq!(with_prep_checklist(&first).unwrap(), first);
+    }
+
+    #[test]
+    fn preparation_template_does_not_modify_a_full_book() {
+        let mut book = Book::default();
+        for i in 0..crate::book::ITEMS_MAX {
+            book.add_item(&format!("Item {i}")).unwrap();
+        }
+        let before = book.clone();
+        assert!(with_prep_checklist(&book).is_err());
+        assert_eq!(book, before);
     }
 
     #[test]

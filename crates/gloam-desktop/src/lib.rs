@@ -9,6 +9,7 @@ pub mod popout;
 pub mod screens;
 pub mod settings;
 pub mod setup;
+pub mod updates;
 
 use std::path::{Path, PathBuf};
 

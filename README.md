@@ -45,11 +45,36 @@ Review reads `console.log` and up to three rotated copies in Underlords' `game\d
 
 Run `gloam.exe install` to copy the executable and create a desktop shortcut; no install is required for the demo. `gloam.exe setup --remove` removes only Gloam's game-state configuration. Live tips are hidden after a 25-second feed gap or a damaged message until fresh match data is verified.
 
+## Startup update check
+
+The main Gloam window checks the public GitHub branch used to build the app
+once at launch, asynchronously. It reads the exact branch from the public
+Git ref advertisement over HTTPS, then falls back to the GitHub API if
+necessary. Each curl request is bounded to eight seconds and uses no Git
+credential helper. The installed binary includes its upstream revision,
+build revision and channel. The status names the compared channel. If the
+published revision differs, the status links to GitHub for review; Gloam
+does not download or install anything automatically. Offline or invalid
+responses display an unavailable status; builds without verified metadata
+show that no channel is configured. The synthetic demo and Notes & Checklist
+do not perform this request. Run `gloam.exe check-update` to show the result,
+or use `gloam.exe --no-window check-update > status.txt` for scripts.
+
+## Workspace
+
+On startup, a short, skippable codex introduction reports the local
+workspace and GitHub status without blocking on the network. The waiting
+screen offers **Notes & Checklist** and **Review finished matches**. These
+run separately from bot practice. For a synthetic introduction capture,
+use gloam.exe demo --scene startup --screenshot startup.ppm.
+
 ## Companion for ranked or casual matches
 
-Run `gloam.exe companion` in its own always-on-top window. It contains only a player-written scratchpad, checklist and links; it never reads game state, opens a listener, predicts outcomes, or sends inputs. Use the pin toggle to move it behind the game. Review completed matches afterward with `gloam.exe review`. In exclusive fullscreen, window placement is controlled by Windows and the game.
+Open **Notes & Checklist** from the Gloam workspace. It runs in an isolated window containing only a player-written scratchpad, checklist and links; it never reads game state, opens a listener, predicts outcomes, or sends inputs. Use the pin toggle to move it behind the game. Unsaved drafts and conflicting saves are retained for editing or copying, not silently discarded. The Prepare tab offers an opt-in checklist and personal reflection prompts; the Notes, Checklist and References tabs keep player-managed material local. Review completed matches afterward with `gloam.exe review --window --last 3`. In exclusive fullscreen, window placement is controlled by Windows and the game.
 
-![Synthetic Companion preview showing local notes, checklist, references and the pin toggle.](docs/images/companion.png)
+![Synthetic Companion preview](docs/images/companion.png)
+
+For a specific synthetic tab capture, use `gloam.exe companion --preview notes.ppm --preview-tab notes` (also `prepare`, `checklist`, `references`).
 
 ## Account risk
 

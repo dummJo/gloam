@@ -236,6 +236,34 @@ impl Book {
         Ok(())
     }
 
+    /// Save only if the on-disk book still matches the last loaded version.
+    /// The sibling lock serializes this check and write across Companion windows.
+    ///
+    /// # Errors
+    /// Returns an error without replacing the book if it changed or is locked.
+    pub fn save_if_unchanged(&self, path: &Path, expected: &Self) -> Result<(), Error> {
+        let name = path
+            .file_name()
+            .ok_or_else(|| Error::file(path, "path has no file name"))?;
+        let mut lock_name = name.to_os_string();
+        lock_name.push(".lock");
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_file_name(lock_name))
+            .map_err(|e| Error::file(path, &e))?;
+        lock.try_lock().map_err(|e| Error::file(path, &e))?;
+        if &Self::load(path)? != expected {
+            return Err(Error::file(
+                path,
+                "another window changed the saved book. Copy your edits before reopening",
+            ));
+        }
+        self.save(path)
+    }
+
     fn validate(&self, path: &Path) -> Result<(), Error> {
         if self.notes.chars().count() > NOTES_MAX {
             return Err(Error::file(

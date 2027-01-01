@@ -57,6 +57,26 @@ enum DemoScene {
     Underlord,
     Fight,
     AfterFight,
+    Startup,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CompanionTab {
+    Prepare,
+    Notes,
+    Checklist,
+    References,
+}
+
+impl From<CompanionTab> for window::Section {
+    fn from(tab: CompanionTab) -> Self {
+        match tab {
+            CompanionTab::Prepare => Self::Prepare,
+            CompanionTab::Notes => Self::Notes,
+            CompanionTab::Checklist => Self::Checklist,
+            CompanionTab::References => Self::References,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -88,6 +108,8 @@ enum Command {
         #[arg(long)]
         remove: bool,
     },
+    /// Check the public GitHub channel now, without opening the game.
+    CheckUpdate,
     /// List the GPUs, their speed, and the one gloam uses.
     Gpu,
     /// Train on the recorded fights now and show the result.
@@ -100,6 +122,9 @@ enum Command {
         /// Render a synthetic companion preview to a new PPM image; do not read personal notes.
         #[arg(long, conflicts_with = "check")]
         preview: Option<PathBuf>,
+        /// Choose a tab for a synthetic preview.
+        #[arg(long, value_enum, requires = "preview")]
+        preview_tab: Option<CompanionTab>,
     },
     /// Look back at your finished matches of every kind, ranked too. Reads the game's own log and saves nothing.
     Review {
@@ -109,6 +134,9 @@ enum Command {
         /// Show this many matches in detail, the newest last.
         #[arg(long, default_value_t = 1)]
         last: usize,
+        /// Open the completed-match report in a readable window.
+        #[arg(long)]
+        window: bool,
     },
 }
 
@@ -139,14 +167,45 @@ fn main() -> Result<()> {
             data.as_deref(),
         ),
         Some(Command::Setup { game, remove }) => set_up(game, remove, args.port),
+        Some(Command::CheckUpdate) => {
+            use gloam_desktop::updates::{Status, channel};
+            let status = gloam_desktop::updates::check();
+            let message = status.message(channel());
+            println!("{message}");
+            if window {
+                popout::notice("GitHub revision check", &message)?;
+            }
+            if matches!(status, Status::Unavailable | Status::NoChannel) {
+                bail!("{message}");
+            }
+            Ok(())
+        }
         Some(Command::Gpu) => gpus(),
         Some(Command::Train) => train_now(args.data, args.gpu),
-        Some(Command::Review { game, last }) => look_back(game, last),
+        Some(Command::Review {
+            game,
+            last,
+            window: show,
+        }) => {
+            let result = look_back(game, last, show && window);
+            if let Err(error) = &result
+                && show
+                && window
+            {
+                let _ = popout::notice("Review unavailable", &explain(error));
+            }
+            result
+        }
         Some(Command::Companion {
             check: true,
             preview: None,
-        }) => companion(args.data, true, None),
-        Some(Command::Companion { check, preview }) => {
+            ..
+        }) => companion(args.data, true, None, None),
+        Some(Command::Companion {
+            check,
+            preview,
+            preview_tab,
+        }) => {
             let show_window = window && preview.is_none();
             let log_data = if preview.is_none() {
                 data.as_deref()
@@ -154,7 +213,7 @@ fn main() -> Result<()> {
                 None
             };
             report(
-                companion(args.data, check, preview),
+                companion(args.data, check, preview, preview_tab),
                 "Cannot open companion",
                 show_window,
                 log_data,
@@ -243,17 +302,24 @@ fn run(data: Option<PathBuf>, gpu: Option<usize>, port: u16) -> Result<()> {
     let engine = Engine::new(Catalog::shipped()?);
     println!("gloam listens on 127.0.0.1:{port}. Close the window to stop.");
     let shared = Arc::clone(&engine);
-    popout::open(engine, Some(port), Some(settings), None, move |repaint| {
-        let again = Arc::clone(&repaint);
-        shared.learn(store, gpu, move || again());
-        thread::spawn(move || {
-            listener.run(|text| {
-                if shared.receive(text) {
-                    repaint();
-                }
+    popout::open(
+        engine,
+        Some(port),
+        Some(settings),
+        None,
+        false,
+        move |repaint| {
+            let again = Arc::clone(&repaint);
+            shared.learn(store, gpu, move || again());
+            thread::spawn(move || {
+                listener.run(|text| {
+                    if shared.receive(text) {
+                        repaint();
+                    }
+                });
             });
-        });
-    })?;
+        },
+    )?;
     Ok(())
 }
 
@@ -261,17 +327,24 @@ fn demo(screenshot: Option<PathBuf>, scene: Option<DemoScene>) -> Result<()> {
     let engine = Engine::new(Catalog::shipped()?);
     if screenshot.is_some() {
         let payload = match scene.unwrap_or(DemoScene::Shop) {
-            DemoScene::Shop => sample::shop(),
+            DemoScene::Shop | DemoScene::Startup => sample::shop(),
             DemoScene::Underlord => sample::underlord(),
             DemoScene::Fight => sample::fight(),
             DemoScene::AfterFight => sample::after_fight(),
         };
         engine.take(&payload);
-        popout::open(engine, None, None, screenshot, |_| {})?;
+        popout::open(
+            engine,
+            None,
+            None,
+            screenshot,
+            matches!(scene, Some(DemoScene::Startup)),
+            |_| {},
+        )?;
         return Ok(());
     }
     let shared = Arc::clone(&engine);
-    popout::open(engine, None, None, None, move |repaint| {
+    popout::open(engine, None, None, None, false, move |repaint| {
         thread::spawn(move || {
             loop {
                 for (payload, seconds) in [
@@ -290,9 +363,14 @@ fn demo(screenshot: Option<PathBuf>, scene: Option<DemoScene>) -> Result<()> {
     Ok(())
 }
 
-fn companion(data: Option<PathBuf>, check: bool, preview: Option<PathBuf>) -> Result<()> {
+fn companion(
+    data: Option<PathBuf>,
+    check: bool,
+    preview: Option<PathBuf>,
+    preview_tab: Option<CompanionTab>,
+) -> Result<()> {
     if let Some(path) = preview {
-        window::preview(path)?;
+        window::preview(path, preview_tab.unwrap_or(CompanionTab::Prepare).into())?;
         return Ok(());
     }
     let folder = folder(data)?;
@@ -329,7 +407,8 @@ fn game_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
     })
 }
 
-fn look_back(game: Option<PathBuf>, last: usize) -> Result<()> {
+fn look_back(game: Option<PathBuf>, last: usize, window: bool) -> Result<()> {
+    let mut report = String::new();
     let folder = game_folder(game)?.join("game/dac");
     let catalog = Catalog::shipped()?;
     let mut records = Vec::new();
@@ -354,37 +433,50 @@ fn look_back(game: Option<PathBuf>, last: usize) -> Result<()> {
         bail!("no console.log in {}", folder.display());
     }
     let Some(sum) = review::sum_up(&records, &catalog) else {
-        println!("No complete supported post-match record in the log yet.");
+        let message = "No complete supported post-match record in the log yet.";
+        println!("{message}");
+        if window {
+            popout::review_notice("Finished-match review", message)?;
+        }
         return Ok(());
     };
     for record in &records[records.len().saturating_sub(last)..] {
-        show(record, &catalog);
+        show(record, &catalog, &mut report);
     }
     let level_score = sum.rating.map_or_else(
         || "logged level score unavailable".into(),
         |change| format!("logged level-score change {change:+}"),
     );
-    println!(
+    let _ = writeln!(
+        report,
         "All {} matches in the log: average place {:.1}, first four {} times, {level_score} (MMR unavailable)",
         sum.matches, sum.place, sum.top
     );
-    println!("Fights won, by fight number:");
+    let _ = writeln!(report, "Fights won, by fight number:");
     for (n, won, all) in &sum.fights {
-        println!("  {n:>2}  {won} of {all}");
+        let _ = writeln!(report, "  {n:>2}  {won} of {all}");
     }
     if !sum.heroes.is_empty() {
-        println!("Heroes in your last line-up, average place (few matches, so only a hint):");
+        let _ = writeln!(
+            report,
+            "Heroes in your last line-up, average place (few matches, so only a hint):"
+        );
         for (id, matches, place) in &sum.heroes {
-            println!(
+            let _ = writeln!(
+                report,
                 "  {:<20} {place:.1} in {matches} matches",
                 catalog.hero(*id)
             );
         }
     }
+    print!("{report}");
+    if window {
+        popout::review_notice("Finished-match review", &report)?;
+    }
     Ok(())
 }
 
-fn show(record: &Record, catalog: &Catalog) {
+fn show(record: &Record, catalog: &Catalog, report: &mut String) {
     let (won, lost) = record.score();
     let rating = record
         .rating
@@ -395,13 +487,18 @@ fn show(record: &Record, catalog: &Catalog) {
             )
         })
         .unwrap_or_default();
-    println!(
+    let _ = writeln!(
+        report,
         "{}  {} {}: place {}, fights {won}-{lost}{rating}",
         record.when, record.kind, record.mode, record.place
     );
-    println!("  fight  result  HP  level  gold left  on heroes  on rerolls");
+    let _ = writeln!(
+        report,
+        "  fight  result  HP  level  gold left  on heroes  on rerolls"
+    );
     for (n, round) in record.fights() {
-        println!(
+        let _ = writeln!(
+            report,
             "  {n:>5}  {:<6}  {:>2}  {:>5}  {:>9}  {:>9}  {:>10}",
             if round.outcome() == Fought::Won {
                 "won"
@@ -423,15 +520,15 @@ fn show(record: &Record, catalog: &Catalog) {
             .map(|(id, rank)| format!("{} {rank}-star", catalog.hero(*id)))
             .collect();
         if heroes.is_empty() {
-            println!("  Last line-up unavailable in this record.");
+            let _ = writeln!(report, "  Last line-up unavailable in this record.");
         } else {
-            println!("  Last line-up: {}", heroes.join(", "));
+            let _ = writeln!(report, "  Last line-up: {}", heroes.join(", "));
         }
     }
     for remark in record.remarks() {
-        println!("  - {remark}");
+        let _ = writeln!(report, "  - {remark}");
     }
-    println!();
+    let _ = writeln!(report);
 }
 
 fn set_up(game: Option<PathBuf>, remove: bool, port: u16) -> Result<()> {

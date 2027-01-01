@@ -155,6 +155,7 @@ fn style(ctx: &egui::Context, inks: &Inks, dark: bool) {
         visuals.panel_fill = inks.paper;
         visuals.window_fill = inks.paper;
         visuals.extreme_bg_color = inks.leaf;
+        visuals.hyperlink_color = inks.good;
         visuals.selection.bg_fill = inks.selection;
         visuals.selection.stroke = Stroke::new(1.0, DARK.paper);
         for widget in [
@@ -200,6 +201,14 @@ struct Popout {
     /// Synthetic demo capture only; the live game path never supplies this.
     capture: Option<(PathBuf, CaptureResult)>,
     capture_at: Instant,
+    update: Option<crate::updates::Startup>,
+    startup_preview: bool,
+    startup_at: Option<Instant>,
+    startup_done: bool,
+    startup_logo: Option<egui::TextureHandle>,
+    companion_child: Option<std::process::Child>,
+    review_child: Option<std::process::Child>,
+    launch_problem: Option<String>,
 }
 
 type CaptureResult = Arc<Mutex<Option<Result<(), String>>>>;
@@ -236,9 +245,10 @@ pub fn open(
     port: Option<u16>,
     file: Option<PathBuf>,
     demo_capture: Option<PathBuf>,
+    startup_preview: bool,
     start: impl FnOnce(Arc<dyn Fn() + Send + Sync>) + 'static,
 ) -> Result<(), Error> {
-    if port.is_some() && demo_capture.is_some() {
+    if (port.is_some() && demo_capture.is_some()) || (startup_preview && demo_capture.is_none()) {
         return Err(Error::Window(
             "Capture is available only in synthetic demo mode.".into(),
         ));
@@ -281,6 +291,10 @@ pub fn open(
             cc.egui_ctx.set_fonts(fonts);
             cc.egui_ctx.set_zoom_factor(settings.zoom);
             let ctx = cc.egui_ctx.clone();
+            let update = port.map(|_| {
+                let update_ctx = ctx.clone();
+                crate::updates::Startup::start(move || update_ctx.request_repaint())
+            });
             start(Arc::new(move || ctx.request_repaint()));
             Ok(Box::new(Popout {
                 engine,
@@ -298,6 +312,14 @@ pub fn open(
                 titled: TITLE.into(),
                 capture,
                 capture_at: Instant::now(),
+                update,
+                startup_preview,
+                startup_at: None,
+                startup_done: port.is_none() && !startup_preview,
+                startup_logo: None,
+                companion_child: None,
+                review_child: None,
+                launch_problem: None,
             }))
         }),
     )
@@ -323,10 +345,42 @@ fn window_icon() -> Option<egui::IconData> {
 ///
 /// Returns [`Error::Window`] when no window can be opened or no font is found.
 pub fn notice(title: &str, text: &str) -> Result<(), Error> {
-    let fonts = fonts()?;
+    notice_window(title, text, false)
+}
+
+/// Show a larger, selectable completed-match report window.
+/// No data is read by this window; it displays the supplied text.
+/// # Errors
+/// Returns an error if the window cannot open.
+pub fn review_notice(title: &str, text: &str) -> Result<(), Error> {
+    notice_window(title, text, true)
+}
+
+fn notice_window(title: &str, text: &str, report: bool) -> Result<(), Error> {
+    let mut fonts = fonts()?;
+    if report {
+        // Keep aligned report columns distinct from the proportional UI face.
+        let candidates = [
+            r"C:\Windows\Fonts\consola.ttf",
+            "/System/Library/Fonts/Menlo.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        ];
+        if let Some(bytes) = candidates.iter().find_map(|path| std::fs::read(path).ok()) {
+            fonts
+                .font_data
+                .insert("report-mono".into(), Arc::new(FontData::from_owned(bytes)));
+            fonts
+                .families
+                .insert(FontFamily::Monospace, vec!["report-mono".into()]);
+        }
+    }
     let mut viewport = ViewportBuilder::default()
         .with_title(format!("{TITLE}: {title}"))
-        .with_inner_size([480.0, 260.0])
+        .with_inner_size(if report {
+            [780.0, 660.0]
+        } else {
+            [480.0, 260.0]
+        })
         .with_min_inner_size([320.0, 160.0]);
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
@@ -342,7 +396,11 @@ pub fn notice(title: &str, text: &str) -> Result<(), Error> {
         Box::new(move |cc| {
             cc.egui_ctx.set_fonts(fonts);
             style(&cc.egui_ctx, &DARK, true);
-            Ok(Box::new(Notice { title, text }))
+            Ok(Box::new(Notice {
+                title,
+                text,
+                report,
+            }))
         }),
     )
     .map_err(|e| Error::Window(e.to_string()))
@@ -352,6 +410,7 @@ pub fn notice(title: &str, text: &str) -> Result<(), Error> {
 struct Notice {
     title: String,
     text: String,
+    report: bool,
 }
 
 impl eframe::App for Notice {
@@ -361,18 +420,32 @@ impl eframe::App for Notice {
             let font = FontId::new(20.0, title_family());
             ui.label(RichText::new(&self.title).font(font).color(DARK.ink));
             ui.add_space(8.0);
-            egui::ScrollArea::vertical()
-                .max_height((ui.available_height() - 44.0).max(40.0))
+            let scroll = if self.report {
+                egui::ScrollArea::both()
+            } else {
+                egui::ScrollArea::vertical()
+            };
+            scroll
+                .max_height((ui.available_height() - 52.0).max(40.0))
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(&self.text).color(DARK.muted))
-                            .selectable(true),
-                    );
+                    let text = RichText::new(&self.text).color(DARK.ink);
+                    let text = if self.report { text.monospace() } else { text };
+                    let label = egui::Label::new(text).selectable(true);
+                    if self.report {
+                        ui.add(label.wrap_mode(egui::TextWrapMode::Extend));
+                    } else {
+                        ui.add(label);
+                    }
                 });
             ui.add_space(10.0);
-            if ui.button("Close").clicked() {
-                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-            }
+            ui.horizontal_wrapped(|ui| {
+                if self.report && ui.button("Copy report").clicked() {
+                    ui.ctx().copy_text(self.text.clone());
+                }
+                if ui.button("Close").clicked() {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                }
+            });
         });
     }
 }
@@ -416,8 +489,21 @@ impl eframe::App for Popout {
             (coach.view(), coach.strategy())
         };
         let page = Frame::new().fill(inks.paper).inner_margin(Margin::same(14));
+        let now = self.startup_at.get_or_insert_with(Instant::now);
+        let startup = self.startup_preview
+            || (!self.startup_done && now.elapsed() < Duration::from_millis(1100));
+        if !startup {
+            self.startup_done = true;
+        }
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            if startup {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.draw_startup(ui, &inks));
+                return;
+            }
             self.header(ui, &inks);
+            self.update_status(ui, &inks);
             egui::Panel::bottom("learning")
                 .frame(Frame::new().fill(inks.paper))
                 .show_separator_line(false)
@@ -497,7 +583,171 @@ impl eframe::App for Popout {
     }
 }
 
+fn child_is_running(
+    child: &mut Option<std::process::Child>,
+    label: &str,
+    problem: &mut Option<String>,
+) -> bool {
+    match child.as_mut().map(std::process::Child::try_wait) {
+        Some(Ok(None)) => true,
+        Some(Ok(Some(status))) => {
+            if !status.success() {
+                *problem = Some(format!("{label} exited: {status}"));
+            }
+            *child = None;
+            false
+        }
+        Some(Err(error)) => {
+            *problem = Some(format!("Cannot check {label}: {error}"));
+            true
+        }
+        None => false,
+    }
+}
+
+fn launch_tool(file: Option<&Path>, review: bool) -> std::io::Result<std::process::Child> {
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    if let Some(folder) = file.and_then(Path::parent) {
+        command.arg("--data").arg(folder);
+    }
+    if review {
+        command.args(["review", "--window", "--last", "3"]);
+    } else {
+        command.arg("companion");
+    }
+    command.spawn()
+}
+
 impl Popout {
+    fn draw_startup(&mut self, ui: &mut Ui, inks: &Inks) {
+        if self.startup_logo.is_none()
+            && let Some(icon) = window_icon()
+        {
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            );
+            self.startup_logo = Some(ui.ctx().load_texture(
+                "gloam-startup",
+                image,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        ui.add_space(((ui.available_height() - 280.0).max(0.0) * 0.45).clamp(6.0, 220.0));
+        ui.vertical_centered(|ui| {
+            if let Some(logo) = &self.startup_logo {
+                let size = if ui.available_height() > 240.0 {
+                    76.0
+                } else {
+                    44.0
+                };
+                ui.image((logo.id(), vec2(size, size)));
+            }
+            ui.label(
+                RichText::new("gloam")
+                    .font(FontId::new(37.0, title_family()))
+                    .color(inks.ink),
+            );
+            ui.label(
+                RichText::new("DUMMVINCI  /  FIELD CODEX")
+                    .small()
+                    .color(inks.rule)
+                    .strong(),
+            );
+            ui.add_space(10.0);
+            ruler(ui, inks);
+            ui.label(RichText::new("Workspace ready").color(inks.good).strong());
+            ui.label(
+                RichText::new("Bot practice · Notes & Checklist · Finished-match review")
+                    .small()
+                    .color(inks.muted),
+            );
+            if self.startup_preview {
+                ui.label(
+                    RichText::new("Synthetic startup preview · no connection")
+                        .small()
+                        .color(inks.muted),
+                );
+            } else if let Some(check) = &mut self.update {
+                use crate::updates::Status;
+                let status = check.poll();
+                let color = match status {
+                    Status::Current => inks.good,
+                    Status::Different(_) => inks.strand,
+                    _ => inks.muted,
+                };
+                ui.label(RichText::new(status.message(crate::updates::channel())).color(color));
+            }
+            ui.add_space(8.0);
+            if ui
+                .add_enabled(!self.startup_preview, egui::Button::new("Enter workspace"))
+                .clicked()
+            {
+                self.startup_done = true;
+            }
+        });
+        ui.ctx().request_repaint_after(Duration::from_millis(80));
+    }
+
+    fn launch_tools(&mut self, ui: &mut Ui, inks: &Inks) {
+        ui.add_space(8.0);
+        let companion_active = child_is_running(
+            &mut self.companion_child,
+            "Companion",
+            &mut self.launch_problem,
+        );
+        let review_active =
+            child_is_running(&mut self.review_child, "Review", &mut self.launch_problem);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    !companion_active,
+                    egui::Button::new(if companion_active {
+                        "Notes open"
+                    } else {
+                        "Notes & Checklist"
+                    }),
+                )
+                .clicked()
+            {
+                match launch_tool(self.file.as_deref(), false) {
+                    Ok(child) => {
+                        self.companion_child = Some(child);
+                        self.launch_problem = None;
+                    }
+                    Err(e) => self.launch_problem = Some(e.to_string()),
+                }
+            }
+            if ui
+                .add_enabled(
+                    !review_active,
+                    egui::Button::new(if review_active {
+                        "Review open"
+                    } else {
+                        "Review finished matches"
+                    }),
+                )
+                .clicked()
+            {
+                match launch_tool(self.file.as_deref(), true) {
+                    Ok(child) => {
+                        self.review_child = Some(child);
+                        self.launch_problem = None;
+                    }
+                    Err(e) => self.launch_problem = Some(e.to_string()),
+                }
+            }
+        });
+        if let Some(problem) = &self.launch_problem {
+            ui.label(RichText::new(problem).small().color(inks.bad));
+        }
+        ui.label(
+            RichText::new("Notes are manual. Review uses completed records only.")
+                .small()
+                .color(inks.muted),
+        );
+    }
+
     /// The place of the last run may be on a screen that is gone, and the system opens a window there all the same.
     /// Once the window exists, look at the screens: if its title bar is on none of them, move it to the nearest one
     /// and drop the old place from the settings, so that it is not written back.
@@ -621,6 +871,9 @@ impl Popout {
             });
         }
         quiet(ui, inks, title, text);
+        if self.port.is_some() {
+            self.launch_tools(ui, inks);
+        }
         if silent {
             self.connect(ui, inks);
         }
@@ -673,6 +926,32 @@ impl Popout {
             }
         });
         ruler(ui, inks);
+    }
+
+    fn update_status(&mut self, ui: &mut Ui, inks: &Inks) {
+        use crate::updates::Status;
+        let Some(check) = &mut self.update else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            let status = check.poll();
+            let color = match status {
+                Status::Current => inks.good,
+                Status::Different(_) => inks.strand,
+                _ => inks.muted,
+            };
+            ui.label(
+                RichText::new(format!(
+                    "Startup: {}",
+                    status.message(crate::updates::channel())
+                ))
+                .small()
+                .color(color),
+            );
+            if matches!(status, Status::Different(_)) {
+                ui.hyperlink_to("Review published revision", crate::updates::link());
+            }
+        });
     }
 
     /// Button that makes the game send its state here.
