@@ -11,13 +11,13 @@ const CONFIG: &str = "game/dac/cfg";
 
 /// Contents of the file.
 ///
-/// The section names are the ones in the program files of the game; the rest follows the format of other Valve games.
+/// Names and layout follow `gamestate_integration_sample.cfg` in the game's own package: a name, then its version.
 #[must_use]
 pub fn config(port: u16) -> String {
     format!(
         "\"gloam\"\n{{\n\t\"uri\"\t\"http://127.0.0.1:{port}/\"\n\t\"timeout\"\t\"5.0\"\n\t\"buffer\"\t\"0.1\"\n\t\
-         \"throttle\"\t\"0.1\"\n\t\"heartbeat\"\t\"10.0\"\n\t\"data\"\n\t{{\n\t\t\"public_player_state_v1\"\t\"1\"\n\t\t\
-         \"private_player_state_v1\"\t\"1\"\n\t}}\n}}\n"
+         \"throttle\"\t\"0.1\"\n\t\"heartbeat\"\t\"10.0\"\n\t\"data\"\n\t{{\n\t\t\"public_player_state\"\t\"1\"\n\t\t\
+         \"private_player_state\"\t\"1\"\n\t}}\n}}\n"
     )
 }
 
@@ -144,6 +144,10 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("http://127.0.0.1:4000/"));
         assert_eq!(text.matches('{').count(), text.matches('}').count());
+        // The game adds the version to the name itself; with it in both, it answers "cannot be provided".
+        for name in ["public_player_state", "private_player_state"] {
+            assert!(text.contains(&format!("\"{name}\"\t\"1\"")));
+        }
         assert_eq!(remove(game).unwrap(), Some(path));
         assert_eq!(remove(game).unwrap(), None);
         assert!(folder.join("gamestate_integration_other.cfg").is_file());

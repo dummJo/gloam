@@ -9,6 +9,17 @@ All numbers are in `crates/gloam-core/data/underlords.toml`, for build 543 (7 De
 
 The second repository has no license. Only facts about the format were used; no code was copied.
 
+## Record of a finished match
+
+`gloam review` reads `CMsgIndividualPostMatchStats` in `console.log`. The meaning of its fields was worked out from 13 ranked
+Turbo matches of one player (119 rounds, client version 552), not from a description by Valve:
+
+- `victory`: after 1 the health never went down in the next round (55 of 55), after 2 it always did (38 of 38). 0 only in the
+  first round, without a fight.
+- `interest_gold_earned` was 0 in every round of Turbo.
+- `position` is taken as the final place, because it fits the change of the rating.
+- Matches in other modes and against bots have not been seen yet.
+
 ## gloam's own judgement, not game data
 
 - `wants`, `against` and `style` of items and heroes, and `role` of the Underlords.

@@ -93,16 +93,22 @@ impl Engine {
             Ok(model) => self.coach().learn(model),
             Err(e) => self.note(format!("Cannot read the old model: {e}")),
         }
-        let gpu = Gpu::open(gpu);
+        let mut card = None;
         let catalog = self.coach().catalog().clone();
         let (mut running, mut learn) = (None, true);
         loop {
             // The match being played would only teach half of itself, and training costs GPU time during the fights.
             if std::mem::take(&mut learn) {
-                self.note(match &gpu {
-                    Ok(gpu) => self
-                        .retrain(store, gpu, &catalog, running)
-                        .unwrap_or_else(|e| format!("Training failed: {e}")),
+                // After a failure the card is opened again: its driver may have been restarted.
+                let opened = card.take().map_or_else(|| Gpu::open(gpu), Ok);
+                self.note(match opened {
+                    Ok(open) => match self.retrain(store, &open, &catalog, running) {
+                        Ok(text) => {
+                            card = Some(open);
+                            text
+                        }
+                        Err(e) => format!("Training failed: {e}"),
+                    },
                     Err(e) => format!("Training is off: {e}"),
                 });
             }

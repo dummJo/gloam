@@ -196,14 +196,75 @@ pub struct Private {
     pub underlord_picker_offering: Vec<Offer>,
 }
 
+/// Most units, items or cards read from one list. A real board and bench hold far fewer.
+const LONGEST: usize = 64;
+/// Largest number read. Real ones are far smaller; without a limit, sums of odd ones could overflow.
+const LARGEST: i32 = 9_999;
+
+fn tidy(numbers: &mut [&mut i32]) {
+    for n in numbers {
+        **n = (**n).clamp(-LARGEST, LARGEST);
+    }
+}
+
+impl Player {
+    fn tidy(&mut self) {
+        tidy(&mut [
+            &mut self.health,
+            &mut self.gold,
+            &mut self.level,
+            &mut self.xp,
+            &mut self.next_level_xp,
+            &mut self.board_unit_limit,
+        ]);
+        self.wins = self.wins.min(LARGEST.unsigned_abs());
+        self.losses = self.losses.min(LARGEST.unsigned_abs());
+        self.item_slots.truncate(LONGEST);
+        self.units.truncate(LONGEST);
+        for unit in &mut self.units {
+            tidy(&mut [
+                &mut unit.position.x,
+                &mut unit.position.y,
+                &mut unit.gold_value,
+            ]);
+        }
+    }
+}
+
+impl Private {
+    fn tidy(&mut self) {
+        self.shop_units.truncate(LONGEST);
+        for card in &mut self.shop_units {
+            tidy(&mut [&mut card.gold_cost]);
+        }
+        if let Some(cost) = &mut self.reroll_cost {
+            tidy(&mut [cost]);
+        }
+        if let Some(reward) = &mut self.oldest_unclaimed_reward {
+            reward.choices.truncate(LONGEST);
+        }
+        self.underlord_picker_offering.truncate(LONGEST);
+    }
+}
+
 impl Payload {
-    /// Read a message.
+    /// Read a message. Numbers and lists far beyond a real match are cut down.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Payload`] when it is not in the expected form.
     pub fn parse(text: &[u8]) -> Result<Self, Error> {
-        serde_json::from_slice(text).map_err(|e| Error::Payload(e.to_string()))
+        let mut payload: Self =
+            serde_json::from_slice(text).map_err(|e| Error::Payload(e.to_string()))?;
+        for entry in payload.block.iter_mut().flat_map(|b| &mut b.data) {
+            if let Some(player) = &mut entry.public_player_state {
+                player.tidy();
+            }
+            if let Some(mine) = &mut entry.private_player_state {
+                mine.tidy();
+            }
+        }
+        Ok(payload)
     }
 }
 

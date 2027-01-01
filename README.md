@@ -68,8 +68,15 @@ else the built-in one. Matches are saved in `%LOCALAPPDATA%\gloam`. They stay on
 Section 4.C of the Steam Subscriber Agreement bans bots and automation. gloam automates nothing, but Valve has not said that
 a helper like this is allowed. **There is no promise that your account is safe.** So gloam has these limits:
 
-- Only matches against bots. With another real player in the match, gloam gives no tips.
+- Live tips only in matches against bots. With another real player in the match, gloam gives no tips.
+- `gloam review` works for every match, but only after it is over for you.
 - Nothing in it hides from detection.
+
+## After a match
+
+`gloam review` reads `console.log`, the log Underlords writes itself, and shows place, rating, every fight, gold left and your
+last line-up. Below that it sums up all matches still in the log. The game keeps only a few logs, so old matches disappear.
+It changes and saves nothing, and does not read names or account numbers. The remarks say what happened, not why.
 
 ## Commands
 
@@ -79,6 +86,7 @@ gloam demo            made-up match, no game needed, nothing saved
 gloam setup           same as the Connect button (--remove to undo)
 gloam gpu             list the GPUs, their speed, and the one in use
 gloam train           train now on the saved matches
+gloam review          look back at finished matches of every kind, ranked too (--last 3 for three in detail)
 ```
 
 ## Layout
@@ -91,7 +99,7 @@ crates/gloam-cli      the program `gloam`
 xtask/                repository tooling, run as `cargo xtask`; never shipped
 ```
 
-Where the game numbers come from: `docs/GAME-DATA.md`.
+Where the game numbers come from: `docs/GAME-DATA.md`. How to test with the real game: `docs/TESTING.md`.
 
 ## Local checks (same as CI)
 
