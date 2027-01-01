@@ -5,7 +5,7 @@
 
 # Gloam
 
-Gloam is an independent companion for Dota Underlords. The development build summarizes finished matches from `console.log`. The post-match record format has been checked only on Ranked Turbo logs. Live advice is designed for matches against bots and has not been tested with the real game.
+Gloam is an independent companion for Dota Underlords. The integrated build summarizes finished matches from `console.log`. The post-match record format has been checked only on Ranked Turbo logs. Live advice is designed for matches against bots and has not been tested with the real game.
 
 > [!IMPORTANT]
 > This integration branch contains advisor, post-match review and the Windows desktop app. The demo uses synthetic data; real-game integration and win-rate improvement are not established. The upstream main branch is not changed by this local work.
@@ -15,7 +15,7 @@ Gloam is an independent companion for Dota Underlords. The development build sum
   <img src="docs/images/flow-light.svg" alt="During a match, Gloam is designed to advise only against bots; the player makes every move. After the match, review reads supported log records without talking to the running game." width="100%">
 </picture>
 
-[![Three Gloam demo windows showing the shop and board, an Underlord pick, and an item pick.](docs/images/gloam.png)](docs/images/gloam.png)
+[![Three Gloam demo windows showing the shop and board, an Underlord pick, and the battle phase.](docs/images/gloam.png)](docs/images/gloam.png)
 
 *Screenshot from `gloam demo`. The match is synthetic, not a recording of a real game. The names shown are bots, not real players, and no account IDs appear. Demo mode does not train a model or show a win chance.*
 
@@ -44,6 +44,12 @@ To review finished matches:
 Review reads `console.log` and up to three rotated copies in Underlords' `game\dac` folder. It writes nothing, counts only supported complete post-match records and does not estimate MMR. If it cannot find the game, pass the game folder with `--game`. On Windows, redirect CLI output to a file because the graphical executable does not open a console.
 
 Run `gloam.exe install` to copy the executable and create a desktop shortcut; no install is required for the demo. `gloam.exe setup --remove` removes only Gloam's game-state configuration. Live tips are hidden after a 25-second feed gap or a damaged message until fresh match data is verified.
+
+## Companion for ranked or casual matches
+
+Run `gloam.exe companion` in its own always-on-top window. It contains only a player-written scratchpad, checklist and links; it never reads game state, opens a listener, predicts outcomes, or sends inputs. Use the pin toggle to move it behind the game. Review completed matches afterward with `gloam.exe review`. In exclusive fullscreen, window placement is controlled by Windows and the game.
+
+![Synthetic Companion preview showing local notes, checklist, references and the pin toggle.](docs/images/companion.png)
 
 ## Account risk
 

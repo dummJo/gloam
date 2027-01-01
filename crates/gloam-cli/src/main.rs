@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
+use gloam_companion::{Book, FILE_NAME, window};
 use gloam_core::catalog::Catalog;
 use gloam_core::review::{self, Outcome as Fought, Record};
 use gloam_core::sample;
@@ -91,6 +92,15 @@ enum Command {
     Gpu,
     /// Train on the recorded fights now and show the result.
     Train,
+    /// Manual companion for any match. No game access, no live suggestions.
+    Companion {
+        /// Read and validate the notes file without opening a window or creating files.
+        #[arg(long)]
+        check: bool,
+        /// Render a synthetic companion preview to a new PPM image; do not read personal notes.
+        #[arg(long, conflicts_with = "check")]
+        preview: Option<PathBuf>,
+    },
     /// Look back at your finished matches of every kind, ranked too. Reads the game's own log and saves nothing.
     Review {
         /// Underlords folder, if gloam does not find it.
@@ -132,6 +142,24 @@ fn main() -> Result<()> {
         Some(Command::Gpu) => gpus(),
         Some(Command::Train) => train_now(args.data, args.gpu),
         Some(Command::Review { game, last }) => look_back(game, last),
+        Some(Command::Companion {
+            check: true,
+            preview: None,
+        }) => companion(args.data, true, None),
+        Some(Command::Companion { check, preview }) => {
+            let show_window = window && preview.is_none();
+            let log_data = if preview.is_none() {
+                data.as_deref()
+            } else {
+                None
+            };
+            report(
+                companion(args.data, check, preview),
+                "Cannot open companion",
+                show_window,
+                log_data,
+            )
+        }
     }
 }
 
@@ -259,6 +287,28 @@ fn demo(screenshot: Option<PathBuf>, scene: Option<DemoScene>) -> Result<()> {
             }
         });
     })?;
+    Ok(())
+}
+
+fn companion(data: Option<PathBuf>, check: bool, preview: Option<PathBuf>) -> Result<()> {
+    if let Some(path) = preview {
+        window::preview(path)?;
+        return Ok(());
+    }
+    let folder = folder(data)?;
+    let path = folder.join(FILE_NAME);
+    let book = Book::load(&path)?;
+    if check {
+        println!(
+            "Companion ready: {} notes characters, {} checklist items, {} links. Gloam is not reading the game and opens no port.",
+            book.notes.chars().count(),
+            book.checklist.len(),
+            book.references.len()
+        );
+        return Ok(());
+    }
+    fs::create_dir_all(folder)?;
+    window::open(book, path)?;
     Ok(())
 }
 

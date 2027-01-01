@@ -13,6 +13,33 @@ fn gloam(args: &[&str]) -> Output {
 }
 
 #[test]
+fn companion_check_is_read_only_and_does_not_bind_a_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let out = gloam(&[
+        "--data",
+        path,
+        "--port",
+        &port,
+        "--no-window",
+        "companion",
+        "--check",
+    ]);
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("opens no port"), "{text}");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    let file = dir.path().join("companion.toml");
+    fs::write(&file, "invalid TOML !").unwrap();
+    let bad = gloam(&["--data", path, "--port", &port, "companion", "--check"]);
+    assert!(!bad.status.success());
+    assert_eq!(fs::read_to_string(file).unwrap(), "invalid TOML !");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn setup_adds_and_removes_one_file() {
     let dir = tempfile::tempdir().unwrap();
     let game = dir.path().to_str().unwrap();

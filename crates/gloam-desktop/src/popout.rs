@@ -48,30 +48,36 @@ struct Inks {
     rule: Color32,
     hair: Color32,
     strand: Color32,
+    selection: Color32,
+    outline: Color32,
 }
 
 const DARK: Inks = Inks {
-    paper: Color32::from_rgb(0x1D, 0x15, 0x0F),
-    leaf: Color32::from_rgb(0x2A, 0x1F, 0x16),
-    ink: Color32::from_rgb(0xF2, 0xE6, 0xCA),
-    muted: Color32::from_rgb(0xCD, 0xB8, 0x8F),
-    good: Color32::from_rgb(0x8B, 0xB9, 0xE3),
-    bad: Color32::from_rgb(0xE9, 0x91, 0x6C),
-    rule: Color32::from_rgb(0x8A, 0x6F, 0x52),
-    hair: Color32::from_rgb(0x4A, 0x38, 0x29),
-    strand: Color32::from_rgb(0xD9, 0x77, 0x57),
+    paper: Color32::from_rgb(0x16, 0x11, 0x0D),
+    leaf: Color32::from_rgb(0x30, 0x23, 0x1A),
+    ink: Color32::from_rgb(0xFF, 0xF3, 0xDC),
+    muted: Color32::from_rgb(0xE3, 0xCD, 0xA7),
+    good: Color32::from_rgb(0x91, 0xD6, 0xF3),
+    bad: Color32::from_rgb(0xFF, 0xAD, 0x90),
+    rule: Color32::from_rgb(0xB7, 0x93, 0x6D),
+    hair: Color32::from_rgb(0x49, 0x39, 0x2A),
+    strand: Color32::from_rgb(0xF4, 0xA4, 0x7B),
+    selection: Color32::from_rgb(0xF4, 0xA4, 0x7B),
+    outline: Color32::from_rgb(0x9A, 0x79, 0x57),
 };
 
 const LIGHT: Inks = Inks {
-    paper: Color32::from_rgb(0xF4, 0xEA, 0xD2),
-    leaf: Color32::from_rgb(0xEB, 0xDD, 0xBB),
-    ink: Color32::from_rgb(0x3B, 0x26, 0x18),
-    muted: Color32::from_rgb(0x5C, 0x42, 0x30),
-    good: Color32::from_rgb(0x2A, 0x5E, 0x90),
-    bad: Color32::from_rgb(0x9C, 0x43, 0x25),
-    rule: Color32::from_rgb(0x8A, 0x6A, 0x4A),
-    hair: Color32::from_rgb(0xC8, 0xB1, 0x89),
-    strand: Color32::from_rgb(0xD9, 0x77, 0x57),
+    paper: Color32::from_rgb(0xFF, 0xF4, 0xDC),
+    leaf: Color32::from_rgb(0xF1, 0xE2, 0xC3),
+    ink: Color32::from_rgb(0x28, 0x1B, 0x13),
+    muted: Color32::from_rgb(0x5C, 0x43, 0x2C),
+    good: Color32::from_rgb(0x17, 0x4E, 0x74),
+    bad: Color32::from_rgb(0x8F, 0x2B, 0x1D),
+    rule: Color32::from_rgb(0x76, 0x53, 0x34),
+    hair: Color32::from_rgb(0xDB, 0xC6, 0x9F),
+    strand: Color32::from_rgb(0x8F, 0x35, 0x1B),
+    selection: Color32::from_rgb(0xF0, 0xAE, 0x88),
+    outline: Color32::from_rgb(0x8A, 0x68, 0x48),
 };
 
 /// Serif italics for titles, and a face for everything else. Fonts of the system, first match wins.
@@ -83,11 +89,11 @@ const TITLES: [&str; 5] = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
 ];
 const TEXTS: [&str; 5] = [
-    r"C:\Windows\Fonts\georgia.ttf",
     r"C:\Windows\Fonts\segoeui.ttf",
-    "/System/Library/Fonts/Supplemental/Georgia.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ];
 
 fn fonts() -> Result<FontDefinitions, Error> {
@@ -147,8 +153,8 @@ fn style(ctx: &egui::Context, inks: &Inks, dark: bool) {
         visuals.panel_fill = inks.paper;
         visuals.window_fill = inks.paper;
         visuals.extreme_bg_color = inks.leaf;
-        visuals.selection.bg_fill = inks.strand;
-        visuals.selection.stroke = Stroke::new(1.0, inks.paper);
+        visuals.selection.bg_fill = inks.selection;
+        visuals.selection.stroke = Stroke::new(1.0, DARK.paper);
         for widget in [
             &mut visuals.widgets.noninteractive,
             &mut visuals.widgets.inactive,
@@ -157,7 +163,7 @@ fn style(ctx: &egui::Context, inks: &Inks, dark: bool) {
             &mut visuals.widgets.open,
         ] {
             widget.fg_stroke = Stroke::new(1.0, inks.ink);
-            widget.bg_stroke = Stroke::new(1.0, inks.hair);
+            widget.bg_stroke = Stroke::new(1.1, inks.rule);
             widget.weak_bg_fill = inks.leaf;
             widget.bg_fill = inks.hair;
             widget.corner_radius = RADIUS;
@@ -592,6 +598,16 @@ impl Popout {
                     inks.muted,
                     format!("Listening on 127.0.0.1:{port}. Nothing from the game yet."),
                 )
+            } else if title == "Live feed paused" {
+                (
+                    inks.bad,
+                    "Feed paused — waiting for a fresh roster.".to_owned(),
+                )
+            } else if title == "Live advice disabled" {
+                (
+                    inks.bad,
+                    "Live gate closed. Manual mode: gloam companion.".to_owned(),
+                )
             } else {
                 (inks.good, "Underlords is sending data.".to_owned())
             };
@@ -694,7 +710,7 @@ impl Popout {
         ui.horizontal_wrapped(|ui| {
             for strategy in Strategy::ALL {
                 let on = strategy == current;
-                let color = if on { inks.paper } else { inks.ink };
+                let color = if on { DARK.paper } else { inks.ink };
                 let button =
                     egui::Button::selectable(on, RichText::new(strategy.name()).color(color))
                         .frame_when_inactive(true);
@@ -754,7 +770,7 @@ impl Popout {
         let border = if on || tile.hovered() {
             inks.good
         } else {
-            inks.hair
+            inks.outline
         };
         let paint = ui.painter_at(area);
         paint.rect_filled(area, RADIUS, inks.leaf);
@@ -790,7 +806,7 @@ impl Popout {
             .get(title)
             .copied()
             .unwrap_or(i < OPEN || matches!(advice.action, Action::Place(_)));
-        let border = if first { inks.strand } else { inks.hair };
+        let border = if first { inks.strand } else { inks.outline };
         let card = Frame::new()
             .fill(inks.leaf)
             .stroke(Stroke::new(1.0, border))
@@ -884,7 +900,7 @@ fn chess(ui: &mut Ui, inks: &Inks, icons: &Icons, spots: &[(Spot, String)]) {
     for (spot, name) in spots {
         let square = cell(spot.to).shrink(2.0);
         let (fill, ink) = if spot.moves() {
-            (inks.strand, DARK.paper)
+            (inks.selection, DARK.paper)
         } else {
             (inks.hair, inks.ink)
         };
@@ -1156,6 +1172,37 @@ fn ruler(ui: &mut Ui, inks: &Inks) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn luminance(color: Color32) -> f64 {
+        let linear = |c: u8| {
+            let c = f64::from(c) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn palette_keeps_text_and_controls_readable_in_both_themes() {
+        for theme in [DARK, LIGHT] {
+            for fg in [theme.ink, theme.muted, theme.good, theme.bad, theme.strand] {
+                for bg in [theme.paper, theme.leaf, theme.hair] {
+                    assert!(contrast(fg, bg) >= 4.5, "{fg:?} on {bg:?}");
+                }
+            }
+            assert!(contrast(theme.outline, theme.leaf) >= 3.0);
+            assert!(contrast(theme.rule, theme.hair) >= 3.0);
+            assert!(contrast(DARK.paper, theme.selection) >= 4.5);
+        }
+    }
 
     #[test]
     fn demo_capture_writes_rgb_and_never_overwrites() {

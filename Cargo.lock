@@ -879,10 +879,22 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "gloam-companion",
  "gloam-core",
  "gloam-desktop",
  "gloam-learn",
  "tempfile",
+]
+
+[[package]]
+name = "gloam-companion"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.24",
+ "toml",
 ]
 
 [[package]]

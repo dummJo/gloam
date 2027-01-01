@@ -29,6 +29,7 @@ tempfile = "3"
 gloam-core = { path = "crates/gloam-core" }
 gloam-learn = { path = "crates/gloam-learn" }
 gloam-desktop = { path = "crates/gloam-desktop" }
+gloam-companion = { path = "crates/gloam-companion" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

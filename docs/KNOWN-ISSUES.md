@@ -82,3 +82,14 @@ releases) but wrong if a pin is ever set to a pre-release.
 - Review skips incomplete records missing either mode field or a complete line. The final log format is not an
   authenticated end marker; a truncated record that already contains all required fields may still be indistinguishable.
 - The logged level score is not a verified MMR metric. No MMR estimate is shown.
+
+## Manual Companion and desktop visual QA
+
+The separate Companion crate contains manual notes, a checklist and copied reference links. It does not consume the
+game-state feed, connect to the game, open a listener, or send input. The user can pin or unpin the window. Its
+synthetic preview reads no notes file and opens no game. Ranked support means this manual mode and post-match review,
+not live recommendations. Exclusive fullscreen may still hide other windows.
+
+System fonts are used to avoid missing glyphs in the Windows build. Advisor screenshot mode renders only synthetic
+views, and the palette test checks text contrast (at least 4.5:1) and key control borders (at least 3:1).
+The verified screenshots show the Windows renderer, not real-match behavior.

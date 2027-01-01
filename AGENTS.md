@@ -15,3 +15,6 @@
 - Facts about the game go into `crates/gloam-core/data/underlords.toml` with their source in `docs/GAME-DATA.md`. Never fill in
   numbers from memory.
 - Account numbers and names of players are never written to disk.
+
+- Keep Companion isolated from the game, network and process input. Its preview must use synthetic notes only. It can
+  stay open on top during ranked matches, but must not read or recommend based on live match state.
