@@ -12,7 +12,7 @@ use eframe::egui::{
     Margin, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, ViewportBuilder,
     ViewportCommand, WindowLevel, pos2, vec2,
 };
-use gloam_core::advise::{Action, Advice, Pick, Reason, Strategy};
+use gloam_core::advise::{Action, Advice, Pick, PickKind, Reason, Strategy};
 use gloam_core::board::{self, COLUMNS, Cell, ROWS, Spot};
 use gloam_core::coach::{Foe, Me, View};
 use gloam_core::state::Phase;
@@ -139,13 +139,15 @@ fn style(ctx: &egui::Context, inks: &Inks, dark: bool) {
     ctx.all_styles_mut(|style| {
         let size = |n| FontId::new(n, FontFamily::Proportional);
         style.text_styles = BTreeMap::from([
-            (TextStyle::Small, size(14.0)),
-            (TextStyle::Body, size(16.0)),
-            (TextStyle::Button, size(16.0)),
-            (TextStyle::Monospace, size(15.0)),
-            (TextStyle::Heading, FontId::new(30.0, title_family())),
+            (TextStyle::Small, size(13.0)),
+            (TextStyle::Body, size(15.5)),
+            (TextStyle::Button, size(15.0)),
+            (TextStyle::Monospace, size(14.0)),
+            (TextStyle::Heading, FontId::new(27.0, title_family())),
         ]);
-        style.spacing.item_spacing = vec2(8.0, 5.0);
+        style.spacing.item_spacing = vec2(8.0, 6.0);
+        style.spacing.button_padding = vec2(9.0, 5.0);
+        style.spacing.interact_size = vec2(34.0, 27.0);
         // Next to the cards, not on top of them.
         style.spacing.scroll = egui::style::ScrollStyle::thin();
         style.spacing.scroll.floating_allocated_width = 10.0;
@@ -656,16 +658,16 @@ impl Popout {
             };
             let pin = RichText::new("Always on top").small().color(color);
             let pin = egui::Button::selectable(settings.on_top, pin).frame_when_inactive(true);
-            if ui.add(pin).clicked() {
+            if ui.add_sized([108.0, 28.0], pin).clicked() {
                 settings.on_top = !settings.on_top;
             }
             for (sign, step) in [("A-", -0.1), ("A+", 0.1)] {
-                if ui.add(small(sign)).clicked() {
+                if ui.add_sized([36.0, 28.0], small(sign)).clicked() {
                     settings.zoom = (settings.zoom + step).clamp(ZOOM.0, ZOOM.1);
                 }
             }
             let other = if settings.dark { "Light" } else { "Dark" };
-            if ui.add(small(other)).clicked() {
+            if ui.add_sized([56.0, 28.0], small(other)).clicked() {
                 settings.dark = !settings.dark;
             }
         });
@@ -707,18 +709,24 @@ impl Popout {
 
     fn strategies(&mut self, ui: &mut Ui, inks: &Inks, current: Strategy) {
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            for strategy in Strategy::ALL {
-                let on = strategy == current;
-                let color = if on { DARK.paper } else { inks.ink };
-                let button =
-                    egui::Button::selectable(on, RichText::new(strategy.name()).color(color))
-                        .frame_when_inactive(true);
-                if ui.add(button).clicked() {
-                    self.settings.strategy = strategy.name().into();
+        let cols = if ui.available_width() >= 380.0 { 4 } else { 2 };
+        for row in Strategy::ALL.chunks(cols) {
+            ui.columns(cols, |slots| {
+                for (slot, strategy) in slots.iter_mut().zip(row) {
+                    let on = *strategy == current;
+                    let color = if on { DARK.paper } else { inks.ink };
+                    let button =
+                        egui::Button::selectable(on, RichText::new(strategy.name()).color(color))
+                            .frame_when_inactive(true);
+                    if slot
+                        .add_sized([slot.available_width(), 29.0], button)
+                        .clicked()
+                    {
+                        self.settings.strategy = strategy.name().into();
+                    }
                 }
-            }
-        });
+            });
+        }
         ui.label(RichText::new(current.about()).small().color(inks.muted));
     }
 
@@ -736,24 +744,101 @@ impl Popout {
             "Shop: select a hero to compare board fit"
         };
         ui.label(RichText::new(instruction).small().color(inks.muted));
-        ui.columns(shop.len().max(5), |columns| {
-            for (ui, (name, pick)) in columns.iter_mut().zip(shop) {
-                let key = (pick.place, pick.hero);
-                let on = self.picked == Some(key);
-                if self
-                    .tile(ui, inks, name, pick, (on, rough.is_some()))
-                    .clicked()
-                {
-                    self.picked = (!on).then_some(key);
+        self.quick_choices(ui, inks, shop);
+        let cols = shop_columns(ui.available_width(), shop.len());
+        for row in shop.chunks(cols) {
+            ui.columns(cols, |columns| {
+                for (ui, (name, pick)) in columns.iter_mut().zip(row) {
+                    let key = (pick.place, pick.hero);
+                    let on = self.picked == Some(key);
+                    if self
+                        .tile(ui, inks, name, pick, (on, rough.is_some()))
+                        .clicked()
+                    {
+                        self.picked = (!on).then_some(key);
+                    }
                 }
-            }
-        });
+            });
+        }
         if let Some((name, pick)) = shop
             .iter()
             .find(|(_, p)| self.picked == Some((p.place, p.hero)))
         {
             comparison(ui, inks, name, pick, rough);
         }
+    }
+
+    /// Two short paths instead of a long explanation while the shop is open.
+    fn quick_choices(&self, ui: &mut Ui, inks: &Inks, shop: &[(String, Pick)]) {
+        let score = |p: &Pick| p.reasons.iter().map(|r| r.points).sum::<i32>();
+        ui.columns(2, |columns| {
+            for (slot, (title, upgrade)) in columns
+                .iter_mut()
+                .zip([("UPGRADE", true), ("PIVOT", false)])
+            {
+                let candidate = shop
+                    .iter()
+                    .filter(|(_, p)| {
+                        p.actionable
+                            && (p.kind == PickKind::Upgrade) == upgrade
+                            && (upgrade || p.used)
+                            && score(p) > 0
+                    })
+                    .max_by_key(|(_, p)| {
+                        (
+                            score(p),
+                            std::cmp::Reverse(p.cost),
+                            std::cmp::Reverse(p.place),
+                        )
+                    });
+                Frame::new()
+                    .fill(inks.leaf)
+                    .stroke(Stroke::new(1.0, inks.outline))
+                    .corner_radius(RADIUS)
+                    .inner_margin(Margin::same(7))
+                    .show(slot, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(RichText::new(title).small().strong().color(inks.strand));
+                        if let Some((name, pick)) = candidate {
+                            let cell = pick.cell.map_or_else(
+                                || {
+                                    if pick.used {
+                                        "No cell".into()
+                                    } else {
+                                        "Bench".into()
+                                    }
+                                },
+                                board::name,
+                            );
+                            ui.label(
+                                RichText::new(format!("{name} · {}G · {cell}", pick.cost))
+                                    .strong()
+                                    .color(inks.ink),
+                            );
+                            if let Some(old) = pick.replaces {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Swap {}",
+                                        self.engine.coach().hero(old)
+                                    ))
+                                    .small()
+                                    .color(inks.muted),
+                                );
+                            } else if let Some(r) = pick
+                                .reasons
+                                .iter()
+                                .filter(|r| r.points > 0)
+                                .max_by_key(|r| r.points)
+                            {
+                                ui.label(RichText::new(&r.text).small().color(inks.muted));
+                            }
+                        } else {
+                            ui.label(RichText::new("Hold").color(inks.muted));
+                        }
+                    });
+            }
+        });
+        ui.add_space(4.0);
     }
 
     /// Icon, name, price and win chance of a hero in the shop.
@@ -765,7 +850,7 @@ impl Popout {
         pick: &Pick,
         (on, rough): (bool, bool),
     ) -> egui::Response {
-        let size = vec2(ui.available_width(), 104.0);
+        let size = vec2(ui.available_width(), 94.0);
         let (area, tile) = ui.allocate_exact_size(size, Sense::click());
         let border = if on || tile.hovered() {
             inks.good
@@ -787,7 +872,7 @@ impl Popout {
             let font = FontId::new(size, FontFamily::Proportional);
             paint.text(at, Align2::CENTER_CENTER, text, font, color);
         };
-        line(top(61.0), lines(name, 11), 13.0, ink);
+        line(top(54.0), lines(name, 11), 13.0, ink);
         let (text, color) = match pick.next.or(pick.all) {
             Some((before, after)) => {
                 let about = if rough { "~" } else { "" };
@@ -795,7 +880,7 @@ impl Popout {
             }
             None => (format!("{} gold", pick.cost), inks.muted),
         };
-        line(top(90.0), text, 15.0, color);
+        line(top(81.0), text, 15.0, color);
         tile.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 
@@ -814,7 +899,7 @@ impl Popout {
             .inner_margin(Margin::symmetric(12, 9))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let size = if first { 23.0 } else { 20.0 };
+                let size = if first { 21.0 } else { 18.5 };
                 let font = FontId::new(size, title_family());
                 ui.horizontal(|ui| {
                     if let Some(id) = subject(&advice.action) {
@@ -1106,11 +1191,40 @@ fn moment(ui: &mut Ui, inks: &Inks, phase: Phase, chance: Option<i32>, rough: Op
     });
 }
 
+fn shop_columns(width: f32, count: usize) -> usize {
+    let fit = (1_u8..=5)
+        .rev()
+        .find(|n| width >= f32::from(*n) * 78.0)
+        .map_or(1, usize::from);
+    fit.min(count.max(1))
+}
+
 fn opponents(ui: &mut Ui, inks: &Inks, foes: &[Foe]) {
     ui.add_space(6.0);
     hairline(ui, inks);
     let font = FontId::new(19.0, title_family());
-    ui.label(RichText::new("Opponents").font(font).color(inks.muted));
+    ui.label(RichText::new("Bot lobby").font(font).color(inks.muted));
+    let mut shared = BTreeMap::new();
+    for foe in foes {
+        for (alliance, _) in &foe.alliances {
+            *shared.entry(alliance).or_insert(0) += 1;
+        }
+    }
+    let mut common: Vec<_> = shared.into_iter().collect();
+    common.sort_by_key(|(name, count)| (std::cmp::Reverse(*count), *name));
+    if !common.is_empty() {
+        let text = common
+            .iter()
+            .take(2)
+            .map(|(name, count)| format!("{name} {count}/{}", foes.len()))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        ui.label(
+            RichText::new(format!("Common: {text}"))
+                .small()
+                .color(inks.ink),
+        );
+    }
     for foe in foes {
         let next = if foe.next { ", next" } else { "" };
         let title = format!("{}  HP {}  Lv {}{next}", foe.name, foe.health, foe.level);
@@ -1188,6 +1302,14 @@ mod tests {
     fn contrast(a: Color32, b: Color32) -> f64 {
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn shop_grid_uses_actual_cards_and_wraps_at_narrow_width() {
+        assert_eq!(shop_columns(430.0, 4), 4);
+        assert_eq!(shop_columns(430.0, 5), 5);
+        assert_eq!(shop_columns(220.0, 5), 2);
+        assert_eq!(shop_columns(100.0, 1), 1);
     }
 
     #[test]

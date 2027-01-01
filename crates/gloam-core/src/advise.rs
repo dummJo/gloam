@@ -9,7 +9,7 @@ use crate::board::{Cell, Spot, plan};
 use crate::catalog::{Catalog, Hero, Item, Only, Role, Style, Wants};
 use crate::feed::{ItemSlot, Player, Position, Private, ShopUnit, Unit};
 use crate::predict::Model;
-use crate::state::{Lineup, Match, Phase};
+use crate::state::{Gate, Lineup, Match, Phase};
 
 /// Most cards shown at once.
 const CARDS: usize = 6;
@@ -183,6 +183,9 @@ pub fn advise(
     strategy: Strategy,
     model: Option<&Model>,
 ) -> Vec<Advice> {
+    if game.gate() != (Gate::Open { me: slot }) {
+        return Vec::new();
+    }
     let (Some(me), Some(mine)) = (game.player(slot), game.mine()) else {
         return Vec::new();
     };
@@ -288,21 +291,33 @@ impl<'a> Table<'a> {
         if unit.position.y < 0 {
             let double = after.board().any(|u| u.unit_id == unit.unit_id);
             let count = self.heroes(&after);
-            let weakest = after
-                .units
-                .iter()
-                .enumerate()
-                .filter(|(_, u)| u.position.y >= 0 && self.hero(u.unit_id).is_some())
-                .min_by_key(|(_, u)| self.worth(u))
-                .map(|(i, u)| (i, self.worth(u)));
             if count < after.board_unit_limit {
                 unit.position.y = 0;
-            } else if let Some((i, worth)) = weakest
-                && !double
-                && worth < self.worth(&unit)
-            {
-                after.units.remove(i);
-                unit.position.y = 0;
+            } else if !double {
+                // Evaluate every valid swap, not just the cheapest hero. A same-cost hero
+                // can complete an alliance or fit the observed bot lobby better.
+                let fielded = self.fielded();
+                let best = after
+                    .units
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, old)| {
+                        old.position.y >= 0
+                            && self.hero(old.unit_id).is_some()
+                            && self.worth(old) <= self.worth(&unit)
+                    })
+                    .map(|(index, old)| {
+                        let score = self.why_field(&unit, Some(old), &fielded, 0).score();
+                        (index, score, self.worth(old), old.entindex)
+                    })
+                    .filter(|(_, score, _, _)| *score > 0)
+                    .max_by_key(|(_, score, worth, entindex)| {
+                        (*score, Reverse(*worth), Reverse(*entindex))
+                    });
+                if let Some((index, _, _, _)) = best {
+                    after.units.remove(index);
+                    unit.position.y = 0;
+                }
             }
         }
         after.units.push(unit);
@@ -352,11 +367,35 @@ impl<'a> Table<'a> {
             .map(|s| s.to);
         let count = |p: &Player| self.catalog.count(&p.board().map(|u| u.unit_id).collect());
         let counts = count(&after);
+        let mut reasons = self.why_buy(hero, card);
+        reasons.extend(self.chance(|side| *side = theirs.clone()));
+        let upgrade = self.me.copies(hero.id) > 0
+            || card.will_combine_two_stars
+            || card.will_combine_three_stars;
+        let replaces = (!upgrade && used)
+            .then(|| {
+                self.me
+                    .board()
+                    .find(|old| after.units.iter().all(|u| u.entindex != old.entindex))
+                    .map(|old| old.unit_id)
+            })
+            .flatten();
+        let actionable = card.gold_cost <= self.me.gold
+            && (self.me.bench().count() < self.catalog.rules.bench
+                || card.will_combine_two_stars
+                || card.will_combine_three_stars);
         Some(Pick {
             place,
             hero: hero.id,
             cost: card.gold_cost,
             affordable: card.gold_cost <= self.me.gold,
+            actionable,
+            kind: if upgrade {
+                PickKind::Upgrade
+            } else {
+                PickKind::Pivot
+            },
+            replaces,
             used,
             next: both(&next),
             all: both(&self.foes),
@@ -375,7 +414,7 @@ impl<'a> Table<'a> {
                     )
                 })
                 .collect(),
-            reasons: self.why_buy(hero, card),
+            reasons,
         })
     }
 
@@ -440,7 +479,7 @@ impl<'a> Table<'a> {
         let ours = Lineup::of(self.me);
         let mut changed = ours.clone();
         change(&mut changed);
-        let foes = self.expected();
+        let foes = self.foes.clone();
         let (before, after) = (
             self.win(model, &ours, &foes)?,
             self.win(model, &changed, &foes)?,
@@ -451,11 +490,11 @@ impl<'a> Table<'a> {
         Some(match model.rough() {
             Some(n) => reason(
                 0,
-                format!("Win chance {before}% to {after}% (rough, only {n} matches)"),
+                format!("Win chance avg {before}% to {after}% (rough, {n} matches)"),
             ),
             None => reason(
                 (after - before) / 3,
-                format!("Win chance {before}% to {after}% (from training)"),
+                format!("Win chance avg {before}% to {after}% (bot training)"),
             ),
         })
     }
@@ -466,11 +505,6 @@ impl<'a> Table<'a> {
             [only] => Some(*only),
             _ => None,
         })
-    }
-
-    /// The next opponent, or everybody while that is open.
-    fn expected(&self) -> Vec<&Player> {
-        self.next.map_or_else(|| self.foes.clone(), |n| vec![n])
     }
 
     #[allow(
@@ -645,10 +679,7 @@ impl<'a> Table<'a> {
         {
             out.push(reason(
                 ((hero.cost - self.worth(old) + 1) / 2).clamp(1, 3),
-                format!(
-                    "Stronger than {} on your board",
-                    self.catalog.hero(old.unit_id)
-                ),
+                format!("Swap out {} (board fit)", self.catalog.hero(old.unit_id)),
             ));
         }
         if self.army() < self.me.board_unit_limit {
@@ -843,10 +874,7 @@ impl<'a> Table<'a> {
         let stars = unit.stars();
         if let Some(weak) = out {
             let gain = (self.worth(unit) - self.worth(weak)).min(6);
-            reasons.push(reason(
-                gain,
-                format!("{stars}-star, stronger than the old one"),
-            ));
+            reasons.push(reason(gain, format!("{stars}-star, board value {gain:+}")));
         } else if stars > 1 {
             reasons.push(reason(2, format!("Already {stars}-star")));
         }
@@ -1191,6 +1219,15 @@ impl<'a> Table<'a> {
     }
 }
 
+/// Whether a purchase develops an owned hero or introduces a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickKind {
+    /// Develop an owned hero.
+    Upgrade,
+    /// Introduce a new hero.
+    Pivot,
+}
+
 /// What buying a hero from the shop would do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
@@ -1202,6 +1239,12 @@ pub struct Pick {
     pub cost: i32,
     /// There is gold for it.
     pub affordable: bool,
+    /// Gold and bench capacity allow this purchase now.
+    pub actionable: bool,
+    /// Buying an existing hero or completing stars.
+    pub kind: PickKind,
+    /// Existing board hero that would move off the board, if a new hero is a better fit.
+    pub replaces: Option<i64>,
     /// The hero would change the board right away.
     pub used: bool,
     /// Win chance without and with the hero in percent, against the next opponent, once the hero recommended from the
@@ -1226,6 +1269,9 @@ pub fn picks(
     strategy: Strategy,
     model: Option<&Model>,
 ) -> Vec<Pick> {
+    if game.gate() != (Gate::Open { me: slot }) {
+        return Vec::new();
+    }
     let (Some(me), Some(mine)) = (game.player(slot), game.mine()) else {
         return Vec::new();
     };
@@ -1241,6 +1287,9 @@ pub fn picks(
 /// Chance to win the next fight in percent, once there is a trained model.
 #[must_use]
 pub fn next_fight(catalog: &Catalog, game: &Match, slot: u32, model: &Model) -> Option<i32> {
+    if game.gate() != (Gate::Open { me: slot }) {
+        return None;
+    }
     let me = game.player(slot)?;
     let next = game.player(me.opponent_player_slot?)?;
     let table = Table::new(catalog, game, me, game.mine()?, Strategy::default(), None);
@@ -1470,6 +1519,44 @@ mod tests {
             me(&mut payload).board_unit_limit = 3;
             let cards = cards(&payload, Strategy::Tempo);
             assert!(find(&cards, |a| *a == Action::Swap(new, storm)).is_some());
+        }
+    }
+
+    #[test]
+    fn shop_pivot_considers_all_board_replacements_instead_of_only_cheapest() {
+        let catalog = Catalog::shipped().unwrap();
+        let id = |name: &str| {
+            *catalog
+                .heroes
+                .iter()
+                .find(|(_, h)| h.name == name)
+                .unwrap()
+                .0
+        };
+        let new = id("Dragon Knight");
+        let storm = id("Storm Spirit");
+        let mut board = [
+            (id("Legion Commander"), 1),
+            (id("Lifestealer"), 1),
+            (storm, 1),
+        ];
+        for _ in 0..3 {
+            let mut payload = sample::shop();
+            army(&mut payload, &board, &[]);
+            me(&mut payload).board_unit_limit = 3;
+            mine(&mut payload).shop_units = vec![ShopUnit {
+                unit_id: new,
+                gold_cost: catalog.heroes[&new].cost,
+                ..ShopUnit::default()
+            }];
+            let mut game = Match::default();
+            game.update(&payload);
+            let options = picks(&catalog, &game, 1, Strategy::Tempo, None);
+            let pick = &options[0];
+            assert!(pick.actionable && pick.used && pick.kind == PickKind::Pivot);
+            assert_eq!(pick.replaces, Some(storm));
+            assert!(pick.cell.is_some());
+            board.rotate_left(1);
         }
     }
 
@@ -1887,7 +1974,16 @@ mod tests {
         let all = picks(&catalog, &game, 1, Strategy::Balanced, Some(&model));
         for pick in &all {
             let ((before, after), (b, a)) = (pick.next.unwrap(), pick.all.unwrap());
-            assert!(pick.used && after > before && a > b, "{pick:?}");
+            assert!(pick.used && after >= before && a >= b, "{pick:?}");
+            // Equal board value can still activate an alliance; this test model only sees value.
+            if after == before && a == b {
+                assert!(
+                    pick.reasons
+                        .iter()
+                        .any(|r| r.points > 0 && r.text.contains("alliance active")),
+                    "{pick:?}"
+                );
+            }
             assert!(pick.cell.is_some());
         }
         // Slardar merges to two stars in its place; Axe costs five and joins.

@@ -93,3 +93,11 @@ not live recommendations. Exclusive fullscreen may still hide other windows.
 System fonts are used to avoid missing glyphs in the Windows build. Advisor screenshot mode renders only synthetic
 views, and the palette test checks text contrast (at least 4.5:1) and key control borders (at least 3:1).
 The verified screenshots show the Windows renderer, not real-match behavior.
+
+## Bot-only quick choices
+
+Upgrade and Pivot are evaluated independently against affordable purchases and available bench space.
+Pivot compares valid board replacements rather than presuming that the cheapest unit should leave;
+it will not displace a higher-value unit solely for a new alliance. Cell suggestions are planner
+heuristics, not guaranteed optimal moves. Lobby frequencies summarize the observed active bot alliances,
+not live online meta. Model estimates are not guarantees; a rough model contributes zero ranking weight.
