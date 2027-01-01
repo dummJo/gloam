@@ -21,8 +21,10 @@ const ROOM_FROM: i32 = 3;
 /// How the player wants to play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Strategy {
-    /// A bit of everything.
+    /// Automatically prioritize the current bot-match situation.
     #[default]
+    Auto,
+    /// A bit of everything.
     Balanced,
     /// Save for interest, spend late.
     Economy,
@@ -41,13 +43,14 @@ struct Weights {
 }
 
 impl Strategy {
-    /// All strategies, in the order they are shown.
+    /// Manual strategies, in the order they are shown.
     pub const ALL: [Self; 4] = [Self::Balanced, Self::Economy, Self::Tempo, Self::Upgrades];
 
     /// Name on the button.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Self::Auto => "Auto",
             Self::Balanced => "Balanced",
             Self::Economy => "Economy",
             Self::Tempo => "Tempo",
@@ -59,6 +62,7 @@ impl Strategy {
     #[must_use]
     pub fn about(self) -> &'static str {
         match self {
+            Self::Auto => "Choose a priority from the current bot match.",
             Self::Balanced => "A bit of everything.",
             Self::Economy => "Save gold now, spend later.",
             Self::Tempo => "Get strong and level up fast.",
@@ -68,7 +72,7 @@ impl Strategy {
 
     fn weights(self, danger: bool) -> Weights {
         let (copies, alliances, saving, level) = match self {
-            Self::Balanced => (10, 10, 10, 10),
+            Self::Auto | Self::Balanced => (10, 10, 10, 10),
             Self::Economy => (9, 8, 20, 6),
             Self::Tempo => (9, 11, 4, 16),
             Self::Upgrades => (16, 8, 10, 5),
@@ -80,6 +84,75 @@ impl Strategy {
             level,
         }
     }
+}
+
+/// The selected priority and concise reason, only exposed for a verified bot match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StrategyDecision {
+    /// User selection (Auto or manual).
+    pub requested: Strategy,
+    /// Resolved manual priority.
+    pub active: Strategy,
+    /// Why this priority was selected; not a win guarantee.
+    pub reason: &'static str,
+}
+
+/// Choose a priority from the current verified bot match; manual selections always win.
+#[must_use]
+pub fn strategy_for(
+    catalog: &Catalog,
+    game: &Match,
+    slot: u32,
+    requested: Strategy,
+) -> Option<StrategyDecision> {
+    if game.gate() != (Gate::Open { me: slot }) {
+        return None;
+    }
+    let player = game.player(slot)?;
+    if player.final_place != 0 {
+        return None;
+    }
+    let decision = |active, reason| StrategyDecision {
+        requested,
+        active,
+        reason,
+    };
+    if requested != Strategy::Auto {
+        return Some(decision(requested, requested.about()));
+    }
+    let Some(mine) = game.mine() else {
+        return Some(decision(Strategy::Balanced, "Waiting for shop data"));
+    };
+    let count = player
+        .board()
+        .filter(|u| catalog.heroes.contains_key(&u.unit_id))
+        .count();
+    let full = i32::try_from(count).unwrap_or(i32::MAX) >= player.board_unit_limit;
+    let upgrade = mine.shop_units.iter().any(|card| {
+        catalog.heroes.contains_key(&card.unit_id)
+            && card.gold_cost > 0
+            && card.gold_cost <= player.gold
+            && (card.will_combine_two_stars || card.will_combine_three_stars)
+    });
+    let result = if player.health <= DANGER {
+        decision(Strategy::Tempo, "Low HP: get stronger now")
+    } else if upgrade {
+        decision(Strategy::Upgrades, "Affordable star upgrade")
+    } else if !full && player.board_unit_limit > 0 {
+        decision(Strategy::Tempo, "Fill the board")
+    } else if player.health <= 50 && player.lose_streak >= 2 {
+        decision(Strategy::Tempo, "Losing streak: build strength")
+    } else if full
+        && player.health >= 65
+        && player.lose_streak < 2
+        && player.gold >= catalog.rules.interest_step
+        && catalog.rules.interest(player.gold) < catalog.rules.interest_max
+    {
+        decision(Strategy::Economy, "Build gold and interest")
+    } else {
+        decision(Strategy::Balanced, "No urgent priority")
+    };
+    Some(result)
 }
 
 /// Something the player can do.
@@ -189,10 +262,11 @@ pub fn advise(
     let (Some(me), Some(mine)) = (game.player(slot), game.mine()) else {
         return Vec::new();
     };
-    let table = Table::new(catalog, game, me, mine, strategy, model);
-    if me.final_place != 0 {
+    let Some(decision) = strategy_for(catalog, game, slot, strategy) else {
         return Vec::new();
-    }
+    };
+    let strategy = decision.active;
+    let table = Table::new(catalog, game, me, mine, strategy, model);
     // Nothing else matters until the reward is taken, and then it goes away.
     let mut take = table.lead();
     if take.is_empty() {
@@ -1275,6 +1349,10 @@ pub fn picks(
     let (Some(me), Some(mine)) = (game.player(slot), game.mine()) else {
         return Vec::new();
     };
+    let Some(decision) = strategy_for(catalog, game, slot, strategy) else {
+        return Vec::new();
+    };
+    let strategy = decision.active;
     let now = Table::new(catalog, game, me, mine, strategy, model);
     let ready = now.ready(now.field().filter(|a| a.score() > 0).as_ref());
     let table = Table::new(catalog, game, &ready, mine, strategy, model);
@@ -1394,6 +1472,50 @@ mod tests {
             })
             .collect();
         me.item_slots.clear();
+    }
+
+    #[test]
+    fn auto_priority_reacts_to_state_and_manual_override() {
+        let catalog = Catalog::shipped().unwrap();
+        let mut payload = sample::shop();
+        let check = |payload: &Payload, requested| {
+            let mut game = Match::default();
+            game.update(payload);
+            strategy_for(&catalog, &game, 1, requested).unwrap().active
+        };
+        assert_eq!(check(&payload, Strategy::Auto), Strategy::Upgrades);
+        me(&mut payload).health = 25;
+        assert_eq!(check(&payload, Strategy::Auto), Strategy::Tempo);
+        assert_eq!(check(&payload, Strategy::Economy), Strategy::Economy);
+        me(&mut payload).health = 94;
+        mine(&mut payload).shop_units.clear();
+        me(&mut payload).board_unit_limit = 6;
+        assert_eq!(check(&payload, Strategy::Auto), Strategy::Tempo);
+        army(
+            &mut payload,
+            &[(20, 1), (81, 1), (13, 1), (27, 1), (52, 1)],
+            &[],
+        );
+        me(&mut payload).board_unit_limit = 5;
+        me(&mut payload).gold = 20;
+        assert_eq!(check(&payload, Strategy::Auto), Strategy::Economy);
+        me(&mut payload).health = 45;
+        me(&mut payload).lose_streak = 2;
+        assert_eq!(check(&payload, Strategy::Auto), Strategy::Tempo);
+        me(&mut payload).lose_streak = 0;
+        assert_eq!(check(&payload, Strategy::Auto), Strategy::Balanced);
+        let mut game = Match::default();
+        assert!(strategy_for(&catalog, &game, 1, Strategy::Auto).is_none());
+        for e in &mut payload.block[0].data {
+            if let Some(p) = &mut e.public_player_state
+                && p.player_slot == 2
+            {
+                p.is_human_player = Some(true);
+            }
+        }
+        game.update(&payload);
+        assert!(strategy_for(&catalog, &game, 1, Strategy::Auto).is_none());
+        assert!(strategy_for(&catalog, &game, 1, Strategy::Tempo).is_none());
     }
 
     #[test]

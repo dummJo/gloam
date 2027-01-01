@@ -101,3 +101,9 @@ Pivot compares valid board replacements rather than presuming that the cheapest 
 it will not displace a higher-value unit solely for a new alliance. Cell suggestions are planner
 heuristics, not guaranteed optimal moves. Lobby frequencies summarize the observed active bot alliances,
 not live online meta. Model estimates are not guarantees; a rough model contributes zero ranking weight.
+
+Auto is the default priority for new settings and can be overridden manually by choosing any of the four
+strategies. It prioritizes low HP, an affordable immediate star upgrade, filling an empty board slot,
+a low-HP losing streak, or healthy-player interest building, in that order. These thresholds are design
+heuristics, not measured optimal policies. The resolved priority is shared by the action and shop lists;
+no recommendation or automatic strategy selection is available without the verified bot gate.

@@ -12,7 +12,7 @@ use eframe::egui::{
     Margin, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, ViewportBuilder,
     ViewportCommand, WindowLevel, pos2, vec2,
 };
-use gloam_core::advise::{Action, Advice, Pick, PickKind, Reason, Strategy};
+use gloam_core::advise::{Action, Advice, Pick, PickKind, Reason, Strategy, StrategyDecision};
 use gloam_core::board::{self, COLUMNS, Cell, ROWS, Spot};
 use gloam_core::coach::{Foe, Me, View};
 use gloam_core::state::Phase;
@@ -409,7 +409,7 @@ impl eframe::App for Popout {
         let before = self.settings.clone();
         self.keep_in_sight(ui.ctx(), frame);
         self.keep_place(ui.ctx());
-        let (view, strategy) = if self.port.is_some() {
+        let (view, _strategy) = if self.port.is_some() {
             self.engine.live_snapshot()
         } else {
             let coach = self.engine.coach();
@@ -431,6 +431,7 @@ impl eframe::App for Popout {
                         silent,
                     } => self.waiting(ui, &inks, title, text, *silent),
                     View::Playing {
+                        strategy,
                         phase,
                         me,
                         chance,
@@ -440,7 +441,7 @@ impl eframe::App for Popout {
                         foes,
                     } => {
                         standing(ui, &inks, me);
-                        self.strategies(ui, &inks, strategy);
+                        self.strategies(ui, &inks, *strategy);
                         moment(ui, &inks, *phase, *chance, *rough);
                         // While something else has to be picked, that comes first.
                         if *phase != Phase::Choose {
@@ -707,27 +708,49 @@ impl Popout {
         );
     }
 
-    fn strategies(&mut self, ui: &mut Ui, inks: &Inks, current: Strategy) {
+    fn strategies(&mut self, ui: &mut Ui, inks: &Inks, decision: StrategyDecision) {
         ui.add_space(4.0);
-        let cols = if ui.available_width() >= 380.0 { 4 } else { 2 };
-        for row in Strategy::ALL.chunks(cols) {
-            ui.columns(cols, |slots| {
-                for (slot, strategy) in slots.iter_mut().zip(row) {
-                    let on = *strategy == current;
-                    let color = if on { DARK.paper } else { inks.ink };
-                    let button =
-                        egui::Button::selectable(on, RichText::new(strategy.name()).color(color))
-                            .frame_when_inactive(true);
-                    if slot
-                        .add_sized([slot.available_width(), 29.0], button)
-                        .clicked()
-                    {
-                        self.settings.strategy = strategy.name().into();
+        let auto = decision.requested == Strategy::Auto;
+        ui.columns(2, |columns| {
+            let [left, right] = columns else {
+                return;
+            };
+            let label = if auto {
+                format!("Auto: {}", decision.active.name())
+            } else {
+                "Auto".into()
+            };
+            let color = if auto { DARK.paper } else { inks.ink };
+            if left
+                .add_sized(
+                    [left.available_width(), 29.0],
+                    egui::Button::selectable(auto, RichText::new(label).color(color))
+                        .frame_when_inactive(true),
+                )
+                .clicked()
+            {
+                self.settings.strategy = Strategy::Auto.name().into();
+            }
+            let label = if auto {
+                "Manual override".into()
+            } else {
+                format!("Manual: {}", decision.active.name())
+            };
+            egui::ComboBox::from_id_salt("manual_strategy")
+                .selected_text(label)
+                .width(right.available_width())
+                .show_ui(right, |ui| {
+                    for option in Strategy::ALL {
+                        if ui
+                            .selectable_label(decision.requested == option, option.name())
+                            .clicked()
+                        {
+                            self.settings.strategy = option.name().into();
+                        }
                     }
-                }
-            });
-        }
-        ui.label(RichText::new(current.about()).small().color(inks.muted));
+                });
+        });
+        ui.label(RichText::new(decision.reason).small().color(inks.muted));
     }
 
     /// The shop as buttons with the win chance of each hero; a click opens the comparison.

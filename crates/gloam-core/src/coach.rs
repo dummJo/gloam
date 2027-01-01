@@ -4,7 +4,9 @@
 use std::cell::OnceCell;
 use std::sync::Arc;
 
-use crate::advise::{Advice, Pick, Strategy, advise, next_fight, picks};
+use crate::advise::{
+    Advice, Pick, Strategy, StrategyDecision, advise, next_fight, picks, strategy_for,
+};
 use crate::catalog::Catalog;
 use crate::feed::{Block, Payload, Player};
 use crate::predict::Model;
@@ -60,6 +62,8 @@ pub enum View {
     },
     /// A match against AI opponents.
     Playing {
+        /// Active priority and its reason.
+        strategy: StrategyDecision,
         /// What the player is doing.
         phase: Phase,
         /// Own state.
@@ -248,7 +252,11 @@ impl Coach {
             self.strategy,
             self.model.as_ref(),
         );
+        let Some(strategy) = strategy_for(&self.catalog, &self.game, me, self.strategy) else {
+            return quiet("Checking the players", String::new());
+        };
         View::Playing {
+            strategy,
             shop: shop
                 .into_iter()
                 .map(|p| (self.catalog.hero(p.hero), p))

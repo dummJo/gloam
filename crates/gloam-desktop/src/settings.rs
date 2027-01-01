@@ -101,8 +101,8 @@ impl Settings {
     /// The strategy; an unknown name gives the default one.
     #[must_use]
     pub fn strategy(&self) -> Strategy {
-        let known = Strategy::ALL
-            .into_iter()
+        let known = std::iter::once(Strategy::Auto)
+            .chain(Strategy::ALL)
             .find(|s| s.name() == self.strategy);
         known.unwrap_or_default()
     }
@@ -136,7 +136,7 @@ mod tests {
 
         fs::write(&path, "zoom = 900.0\nstrategy = \"?\"").unwrap();
         let odd = Settings::load(&path).unwrap();
-        assert_eq!((odd.strategy(), odd.on_top), (Strategy::Balanced, true));
+        assert_eq!((odd.strategy(), odd.on_top), (Strategy::Auto, true));
         assert!(odd.zoom <= ZOOM.1);
 
         fs::write(&path, "zoom = [").unwrap();
